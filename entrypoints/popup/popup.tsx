@@ -4,7 +4,7 @@ import { sendMessage } from '../../src/shared/messaging';
 import type { CreateProductResponse, RefreshTokenStatusResponse } from '../../src/shared/messaging';
 import type { Config, TokenStatus } from '../../src/shared/schema';
 import type { PageStatus } from '../../src/shared/platform';
-import { resolveEndpoint } from '../../src/shared/api';
+import { resolveEndpoint } from '../../src/shared/config';
 import { classifyTokenStatus } from '../../src/shared/token-status';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';

@@ -19,6 +19,7 @@ import type {
   TokenStatus,
 } from './schema';
 import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS } from './schema';
+import { requestOriginsChanged } from './config';
 
 // ============================================================================
 // Config
@@ -71,7 +72,15 @@ export function mergeImportedConfig(current: Config, imported: ImportedConfig): 
     ui: mergeOptionalNested(current.ui, imported.ui),
     storage: mergeOptionalNested(current.storage, imported.storage),
   };
-  return mergeWithDefaultConfig(merged);
+  const next = mergeWithDefaultConfig(merged);
+  if (requestOriginsChanged(current.server, next.server)) {
+    if (current.server.secret.trim() && !imported.server?.secret?.trim()) {
+      throw new Error('请求 origin 改变时必须显式导入 server.secret，不能继承旧密钥');
+    }
+    // 换收件方时不继承可能包含额外凭据的自定义头。
+    next.server.headers = imported.server?.headers;
+  }
+  return next;
 }
 
 export async function setConfig(config: Config): Promise<void> {

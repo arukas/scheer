@@ -145,5 +145,6 @@
   "importExpiredTitle": { "message": "Solicitud caducada" },
   "importExpiredMessage": {
     "message": "No hay ninguna importación pendiente o la solicitud ha caducado. Vuelve al sitio web e inténtalo de nuevo."
-  }
+  },
+  "finalRequestTargets": { "message": "Destinos finales de las solicitudes" }
 }

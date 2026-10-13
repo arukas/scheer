@@ -8,10 +8,11 @@
 
 import type { CreateProductPayload, CreateProductSuccessResponse, ServerConfig } from './schema';
 import { createLogger } from './logger';
+import { resolveEndpoint } from './config';
+export { isAbsoluteUrl, resolveEndpoint } from './config';
 
 const log = createLogger('shared/api');
 
-const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:)?\/\//i;
 const SENSITIVE_HEADER_RE = /secret|authorization|token|password|cookie|api[-_]?key/i;
 const MAX_CURL_BODY_LENGTH = 2048;
 const MAX_RESPONSE_PREVIEW = 2048;
@@ -100,35 +101,6 @@ export function buildCurl(url: string, options: RequestInit, bodySummary?: strin
 
   parts.push(`'${escapeShell(url)}'`);
   return parts.join(' ');
-}
-
-/**
- * 判断地址是否已包含协议 / 域名
- */
-export function isAbsoluteUrl(url: string): boolean {
-  return ABSOLUTE_URL_RE.test(url.trim());
-}
-
-/**
- * 把 base（域名）与 endpoint（URI 或完整 URL）解析为最终请求地址。
- *
- * 规则：
- * - endpoint 带协议或 `//` 开头时，直接返回 endpoint；
- * - endpoint 为相对 URI 时，与 base 拼接，自动处理两侧斜杠。
- */
-export function resolveEndpoint(base: string, endpoint: string): string {
-  const trimmedEndpoint = endpoint.trim();
-  if (!trimmedEndpoint) return '';
-
-  if (isAbsoluteUrl(trimmedEndpoint)) {
-    return trimmedEndpoint;
-  }
-
-  const trimmedBase = base.trim().replace(/\/+$/g, '');
-  if (!trimmedBase) return trimmedEndpoint;
-
-  const separator = trimmedEndpoint.startsWith('/') ? '' : '/';
-  return `${trimmedBase}${separator}${trimmedEndpoint}`;
 }
 
 /**

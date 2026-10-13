@@ -1,7 +1,7 @@
 import { defineBackground } from 'wxt/sandbox';
 import { storage } from 'wxt/storage';
 import { DEFAULT_DEBUG_LOGS, DEFAULT_CONFIG } from '../src/shared/schema';
-import type { Config, CreateProductPayload, HistoryItem, TokenStatus } from '../src/shared/schema';
+import type { CreateProductPayload, HistoryItem, TokenStatus } from '../src/shared/schema';
 import {
   getConfig,
   setConfig,
@@ -45,8 +45,16 @@ export default defineBackground(() => {
   log.debug('Service Worker 已启动');
 
   // 消息中转
-  onMessage(async (message, _sender, sendResponse) => {
+  onMessage(async (message, sender, sendResponse) => {
     if (typeof message !== 'object' || !message.type) return;
+
+    if (
+      (message.type === 'SET_CONFIG' || message.type === 'TEST_CONFIG') &&
+      (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('')))
+    ) {
+      sendResponse({ success: false, error: '仅扩展内部设置与确认页可提交配置' });
+      return;
+    }
 
     switch (message.type) {
       case 'GET_PAGE_STATUS': {
@@ -143,16 +151,13 @@ export default defineBackground(() => {
           }
 
           const payload = extractResponse.payload;
-          const storedConfig = await getConfig();
-          const injectedConfig = await getInjectedConfig(tab.id);
-          const config = mergeWithInjectedConfig(storedConfig, injectedConfig);
+          const config = await getConfig();
           if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }
 
           log.info('向后端提交创建商品', {
             url: payload.source_url,
-            source: injectedConfig ? 'injected' : 'storage',
           });
           const result = await submitCreateProduct(payload, config.server);
 
@@ -192,16 +197,14 @@ export default defineBackground(() => {
 
       case 'TEST_CONFIG': {
         try {
-          const { config: baseConfig } = (
+          const { config } = (
             message as { payload: { config: import('../src/shared/schema').Config } }
           ).payload;
 
-          const mergedConfig = await resolveActiveTabConfig(baseConfig);
-
-          if (!mergedConfig.server.secret) {
+          if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }
-          const data = await testBackendConnection(mergedConfig.server);
+          const data = await testBackendConnection(config.server);
           await saveTokenStatus(data);
           sendResponse({ success: true, data });
         } catch (err) {
@@ -219,13 +222,11 @@ export default defineBackground(() => {
 
       case 'REFRESH_TOKEN_STATUS': {
         try {
-          const storedConfig = await getConfig();
-          const mergedConfig = await resolveActiveTabConfig(storedConfig);
-
-          if (!mergedConfig.server.secret) {
+          const config = await getConfig();
+          if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }
-          const data = await testBackendConnection(mergedConfig.server);
+          const data = await testBackendConnection(config.server);
           const status = await saveTokenStatus(data);
           sendResponse({ success: true, data: status });
         } catch (err) {
@@ -342,26 +343,6 @@ export default defineBackground(() => {
     return { tab, status, source: 'url' };
   }
 
-  async function getInjectedConfig(tabId: number): Promise<Partial<Config> | null> {
-    try {
-      const response = await sendToContentScript<{ config: Partial<Config> | null }>(tabId, {
-        type: 'GET_INJECTED_CONFIG',
-      });
-      return response?.config ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** 在传入配置之上合并当前标签页的页面注入配置（如有） */
-  async function resolveActiveTabConfig(base: Config): Promise<Config> {
-    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!activeTab?.id) return base;
-    const injectedConfig = await getInjectedConfig(activeTab.id);
-    log.debug('合并页面注入配置', { hasInjected: !!injectedConfig });
-    return mergeWithInjectedConfig(base, injectedConfig);
-  }
-
   /**
    * 从当前用户信息接口响应中解析 token_expires_at 并缓存。
    * 字段缺失或无法解析时按永久有效（expires_at 为 null）处理。
@@ -377,25 +358,6 @@ export default defineBackground(() => {
       log.warn('缓存 Token 有效期状态失败', { error: (err as Error).message });
     }
     return status;
-  }
-
-  function mergeWithInjectedConfig(stored: Config, injected: Partial<Config> | null): Config {
-    if (!injected) return stored;
-
-    return {
-      ...stored,
-      ...injected,
-      server: {
-        ...stored.server,
-        ...injected.server,
-        headers: {
-          ...stored.server.headers,
-          ...injected.server?.headers,
-        },
-      },
-      crawl: { ...stored.crawl, ...injected.crawl },
-      debug: { ...stored.debug, ...injected.debug },
-    };
   }
 
   async function recordHistory(

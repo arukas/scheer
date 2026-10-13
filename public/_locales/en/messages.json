@@ -145,5 +145,6 @@
   "importExpiredTitle": { "message": "Request expired" },
   "importExpiredMessage": {
     "message": "There is no pending import, or the request has expired. Go back to the website and try again."
-  }
+  },
+  "finalRequestTargets": { "message": "Final request targets" }
 }

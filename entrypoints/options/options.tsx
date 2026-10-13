@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
 import type { Config, DebugLogs, ImportedConfig } from '../../src/shared/schema';
 import { DEBUG_LOG_LEVELS } from '../../src/shared/schema';
+import { getServerTargets } from '../../src/shared/config';
 import { mergeImportedConfig } from '../../src/shared/storage';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
@@ -124,18 +125,18 @@ function Options() {
       }
     }
 
-    const merged = mergeImportedConfig(config, parsed as ImportedConfig);
-
-    if (!merged.server.secret.trim()) {
-      setStatus(t('importSecretRequired'));
-      return;
-    }
-    if (!merged.server.base.trim() && !merged.server.create_product_endpoint.trim()) {
-      setStatus(t('importEndpointRequired'));
-      return;
-    }
-
     try {
+      const merged = mergeImportedConfig(config, parsed as ImportedConfig);
+
+      if (!merged.server.secret.trim()) {
+        setStatus(t('importSecretRequired'));
+        return;
+      }
+      if (!merged.server.base.trim() && !merged.server.create_product_endpoint.trim()) {
+        setStatus(t('importEndpointRequired'));
+        return;
+      }
+
       await sendMessage({ type: 'SET_CONFIG', payload: { config: merged } });
       setStatus(t('importSaved'));
       setImportText('');
@@ -244,6 +245,9 @@ function Options() {
             placeholder="/scheer/me"
           />
         </div>
+        <p className="options-hint">
+          {t('finalRequestTargets')}: {getServerTargets(config.server).join(' · ')}
+        </p>
         <div className="options-field">
           <label className="options-label" htmlFor="secret">
             {t('backendSecret')}

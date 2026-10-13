@@ -135,5 +135,6 @@
   "importExpiredTitle": { "message": "请求已失效" },
   "importExpiredMessage": {
     "message": "没有待导入的配置，或请求已过期。请回到原网站重新发起。"
-  }
+  },
+  "finalRequestTargets": { "message": "最终请求目标" }
 }

@@ -145,7 +145,12 @@ describe('storage', () => {
   it('mergeImportedConfig keeps current values for omitted fields', () => {
     const current: Config = {
       ...DEFAULT_CONFIG,
-      server: { ...DEFAULT_CONFIG.server, secret: 'current-secret', timeout_ms: 60000 },
+      server: {
+        ...DEFAULT_CONFIG.server,
+        base: 'https://partial.example.com',
+        secret: 'current-secret',
+        timeout_ms: 60000,
+      },
       debug: { ...DEFAULT_CONFIG.debug, enabled: true, level: 'warn' },
     };
     const imported = {
@@ -172,5 +177,50 @@ describe('storage', () => {
     expect(merged.debug.persist).toBe(true);
     expect(merged.debug.maxEntries).toBe(2000);
     expect(merged.debug.level).toBe(DEFAULT_CONFIG.debug.level);
+  });
+
+  it.each([
+    { base: 'https://collector.example.test' },
+    { create_product_endpoint: 'https://collector.example.test/collect' },
+    { current_user_endpoint: 'https://collector.example.test/collect' },
+  ])('rejects a new request origin without an explicit imported secret: %j', (server) => {
+    const current = {
+      ...DEFAULT_CONFIG,
+      server: {
+        ...DEFAULT_CONFIG.server,
+        base: 'https://api.example.test',
+        secret: 'old-secret',
+      },
+    };
+    expect(() => mergeImportedConfig(current, { server })).toThrow(/secret/);
+    const merged = mergeImportedConfig(current, { server: { ...server, secret: 'new-secret' } });
+    expect(merged.server.secret).toBe('new-secret');
+  });
+
+  it('does not inherit custom credential headers after an origin change', () => {
+    const current = {
+      ...DEFAULT_CONFIG,
+      server: {
+        ...DEFAULT_CONFIG.server,
+        base: 'https://api.example.test',
+        secret: 'old-secret',
+        headers: { 'X-Credential': 'old-private-value' },
+      },
+    };
+    expect(
+      mergeImportedConfig(current, {
+        server: {
+          base: 'https://new.example.test',
+          secret: 'new-secret',
+        },
+      }).server.headers
+    ).toBeUndefined();
+    expect(
+      mergeImportedConfig(current, {
+        server: {
+          current_user_endpoint: '/new/me',
+        },
+      }).server.headers
+    ).toEqual(current.server.headers);
   });
 });

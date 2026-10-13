@@ -18,6 +18,7 @@ import {
   maskSecret,
 } from '../../src/shared/integration';
 import type { PendingImport } from '../../src/shared/integration';
+import { getServerTargets } from '../../src/shared/config';
 import { clearTokenStatus, mergeImportedConfig } from '../../src/shared/storage';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
@@ -160,6 +161,17 @@ function ImportPage() {
           );
         })}
       </section>
+
+      {config && pending && (
+        <section className="import-section">
+          <div className="import-label">{t('finalRequestTargets')}</div>
+          {getServerTargets({ ...config.server, ...pending.config.server }).map((target, i) => (
+            <div className="import-value" key={i}>
+              {target}
+            </div>
+          ))}
+        </section>
+      )}
 
       <p className="import-hint">{t('importTrustHint')}</p>
 
