@@ -17,7 +17,7 @@ import {
 } from '@/shared/integration';
 import type { PendingImport } from '@/shared/integration';
 import { clearTokenStatus, getTokenStatus, setTokenStatus } from '@/shared/storage';
-import { DEFAULT_CONFIG } from '@/shared/schema';
+import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
 const mockValues: Record<string, unknown> = {};
 
@@ -164,7 +164,7 @@ describe('integration', () => {
           confirm_before_submit: false,
         },
         debug: { enabled: true, persist: true, maxEntries: 100, level: 'debug' },
-        platforms: { shopify: true, amazon: false },
+        platforms: Object.fromEntries(PLATFORM_KEYS.map((key) => [key, key !== 'amazon'])),
         retry: { max_attempts: 3, backoff_base_ms: 500, retryable_status: [429, 500] },
         ui: { notify_success: true, notify_failure: false },
         storage: { keep_history_days: 7, product_dedup_key: 'source_url' },
@@ -174,7 +174,9 @@ describe('integration', () => {
       expect(result.server?.headers).toEqual({ 'X-Foo': 'bar' });
       expect(result.crawl?.confirm_before_submit).toBe(false);
       expect(result.debug?.level).toBe('debug');
-      expect(result.platforms).toEqual({ shopify: true, amazon: false });
+      expect(result.platforms).toEqual(
+        Object.fromEntries(PLATFORM_KEYS.map((key) => [key, key !== 'amazon']))
+      );
       expect(result.retry?.retryable_status).toEqual([429, 500]);
       expect(result.storage?.keep_history_days).toBe(7);
     });
@@ -307,9 +309,12 @@ describe('integration', () => {
 
     it('drops unknown platform keys but rejects non-boolean values', () => {
       const result = sanitizeImportedConfig({
-        platforms: { shopify: true, madeup: false },
+        platforms: {
+          ...Object.fromEntries(PLATFORM_KEYS.map((key) => [key, true])),
+          madeup: false,
+        },
       });
-      expect(result.platforms).toEqual({ shopify: true });
+      expect(result.platforms).toEqual(Object.fromEntries(PLATFORM_KEYS.map((key) => [key, true])));
       expectImportError(
         () => sanitizeImportedConfig({ platforms: { shopify: 'yes' } }),
         'INVALID_FIELD'

@@ -18,8 +18,7 @@ import {
   maskSecret,
 } from '../../src/shared/integration';
 import type { PendingImport } from '../../src/shared/integration';
-import { getServerTargets } from '../../src/shared/config';
-import { clearTokenStatus, mergeImportedConfig } from '../../src/shared/storage';
+import { getServerTargets, mergeImportedConfig, validateConfig } from '../../src/shared/config';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
 
@@ -83,20 +82,12 @@ function ImportPage() {
         return;
       }
 
-      const merged = mergeImportedConfig(config, latest.config);
-      // 与 options 页相同的最终校验
-      if (!merged.server.secret.trim()) {
-        setStatus(t('serverSecretRequired'));
-        return;
-      }
-      if (!merged.server.base.trim() && !merged.server.create_product_endpoint.trim()) {
-        setStatus(t('serverEndpointRequired'));
-        return;
-      }
-
-      await sendMessage({ type: 'SET_CONFIG', payload: { config: merged } });
-      // 旧密钥对应的 Token 有效期缓存对新配置不再可信
-      await clearTokenStatus();
+      const merged = validateConfig(mergeImportedConfig(config, latest.config));
+      const saved = await sendMessage<{ success: boolean; error?: string }>({
+        type: 'SET_CONFIG',
+        payload: { config: merged },
+      });
+      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       await clearPendingImport();
       setState('done');
       setTimeout(() => window.close(), 700);

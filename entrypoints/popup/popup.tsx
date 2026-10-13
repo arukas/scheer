@@ -4,7 +4,7 @@ import { sendMessage } from '../../src/shared/messaging';
 import type { CreateProductResponse, RefreshTokenStatusResponse } from '../../src/shared/messaging';
 import type { Config, TokenStatus } from '../../src/shared/schema';
 import type { PageStatus } from '../../src/shared/platform';
-import { resolveEndpoint } from '../../src/shared/config';
+import { validateServerReady } from '../../src/shared/config';
 import { classifyTokenStatus } from '../../src/shared/token-status';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
@@ -15,11 +15,12 @@ localizeDocument('popupDocumentTitle');
 type TokenState = 'loading' | 'unknown' | TokenStatus;
 
 function isServerConfigReady(config: Config): boolean {
-  return Boolean(
-    resolveEndpoint(config.server.base ?? '', config.server.create_product_endpoint) &&
-    resolveEndpoint(config.server.base ?? '', config.server.current_user_endpoint) &&
-    config.server.secret
-  );
+  try {
+    validateServerReady(config.server);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 把 Token 有效期状态转成展示文案与样式级别 */

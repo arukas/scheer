@@ -10,16 +10,11 @@
  */
 
 import { storage } from 'wxt/storage';
-import type {
-  Config,
-  DebugLogs,
-  DebugLogEntry,
-  HistoryItem,
-  ImportedConfig,
-  TokenStatus,
-} from './schema';
+import type { Config, DebugLogs, DebugLogEntry, HistoryItem, TokenStatus } from './schema';
 import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS } from './schema';
-import { requestOriginsChanged } from './config';
+import { mergeWithDefaultConfig, validateConfig, serverConfigKey } from './config';
+import type { ServerConfig } from './schema';
+export { mergeWithDefaultConfig, mergeImportedConfig } from './config';
 
 // ============================================================================
 // Config
@@ -34,57 +29,45 @@ export async function getConfig(): Promise<Config> {
   return mergeWithDefaultConfig(stored);
 }
 
-/**
- * 把存储的配置与默认值做兜底合并，确保嵌套字段不缺省。
- */
-export function mergeWithDefaultConfig(stored: Config): Config {
-  return {
-    ...DEFAULT_CONFIG,
-    ...stored,
-    server: { ...DEFAULT_CONFIG.server, ...stored.server },
-    crawl: { ...DEFAULT_CONFIG.crawl, ...stored.crawl },
-    debug: { ...DEFAULT_CONFIG.debug, ...stored.debug },
-  };
+let writeQueue: Promise<unknown> = Promise.resolve();
+let configRevision = 0;
+
+// shortcut: 只协调当前后台实例，跨后台终止的持久事务需要另行实现。
+export function queueStateWrite<T>(task: () => Promise<T>): Promise<T> {
+  const result = writeQueue.then(task);
+  writeQueue = result.catch(() => {});
+  return result;
 }
 
-function mergeOptionalNested<T extends object>(
-  current: T | undefined,
-  imported: Partial<T> | undefined
-): T | undefined {
-  if (!imported) return current;
-  return { ...(current ?? ({} as T)), ...imported } as T;
+export function getConfigRevision(): number {
+  return configRevision;
 }
 
-/**
- * 把粘贴导入的配置合并到当前配置之上。
- * imported 提供的字段覆盖 current，未提供的字段保持 current 的值。
- * 最后用默认值兜底，防止导入的嵌套对象缺字段。
- */
-export function mergeImportedConfig(current: Config, imported: ImportedConfig): Config {
-  const merged: Config = {
-    ...current,
-    ...imported,
-    server: { ...current.server, ...imported.server },
-    crawl: { ...current.crawl, ...imported.crawl },
-    debug: { ...current.debug, ...imported.debug },
-    platforms: imported.platforms ?? current.platforms,
-    retry: mergeOptionalNested(current.retry, imported.retry),
-    ui: mergeOptionalNested(current.ui, imported.ui),
-    storage: mergeOptionalNested(current.storage, imported.storage),
-  };
-  const next = mergeWithDefaultConfig(merged);
-  if (requestOriginsChanged(current.server, next.server)) {
-    if (current.server.secret.trim() && !imported.server?.secret?.trim()) {
-      throw new Error('请求 origin 改变时必须显式导入 server.secret，不能继承旧密钥');
+export async function setConfig(input: unknown): Promise<Config> {
+  return queueStateWrite(async () => {
+    const current = await getConfig();
+    const config = validateConfig(input, current);
+    if (serverConfigKey(current.server) !== serverConfigKey(config.server)) {
+      await clearTokenStatus();
+      configRevision++;
     }
-    // 换收件方时不继承可能包含额外凭据的自定义头。
-    next.server.headers = imported.server?.headers;
-  }
-  return next;
+    await configItem.setValue(config);
+    return config;
+  });
 }
 
-export async function setConfig(config: Config): Promise<void> {
-  return configItem.setValue(config);
+export async function setTokenStatusForServer(
+  status: TokenStatus,
+  server: ServerConfig,
+  revision: number
+): Promise<boolean> {
+  return queueStateWrite(async () => {
+    const current = await getConfig();
+    if (configRevision !== revision || serverConfigKey(current.server) !== serverConfigKey(server))
+      return false;
+    await setTokenStatus(status);
+    return true;
+  });
 }
 
 // ============================================================================

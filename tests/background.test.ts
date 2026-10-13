@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '@/shared/schema';
+import type { Config } from '@/shared/schema';
 import type { ScheerMessage } from '@/shared/messaging';
 
 const values = vi.hoisted(() => ({}) as Record<string, unknown>);
@@ -155,6 +156,95 @@ describe('background request boundaries', () => {
       error: 'JSON-LD 范围报价暂不支持',
     });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not query an unresolved backend target', async () => {
+    values['local:config'] = structuredClone(DEFAULT_CONFIG);
+    expect(await request({ type: 'REFRESH_TOKEN_STATUS' })).toMatchObject({ success: false });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { server: { base: 'http://public.example.test' } },
+    { server: { current_user_endpoint: '//collector.example.test/me' } },
+    { debug: { maxEntries: -1 } },
+    { server: { timeout_ms: 0 } },
+    { server: { headers: { 'X-Private': 1 } } },
+  ])('rejects invalid formal writes without changing stored config: %j', async (input) => {
+    expect(
+      await request({ type: 'SET_CONFIG', payload: { config: input as unknown as Config } })
+    ).toMatchObject({ success: false });
+    expect(values['local:config']).toEqual(storedConfig);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('invalidates token cache and ignores an old in-flight refresh after config changes', async () => {
+    values['local:token_status'] = { expires_at: null, checked_at: 'old' };
+    let release!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    const refresh = request({ type: 'REFRESH_TOKEN_STATUS' });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await request({
+      type: 'SET_CONFIG',
+      payload: {
+        config: {
+          ...storedConfig,
+          server: { ...storedConfig.server, secret: 'new-placeholder-secret' },
+        },
+      },
+    });
+    const cacheAfterSave = values['local:token_status'];
+    release(new Response(JSON.stringify({ token_expires_at: '2030-01-01T00:00:00Z' })));
+    await refresh;
+    expect(cacheAfterSave).toBeUndefined();
+    expect(values['local:token_status']).toBeUndefined();
+  });
+
+  it.each([
+    { current_user_endpoint: '/new/me' },
+    { create_product_endpoint: '/new/products' },
+    { secret_header: 'X-Credential' },
+    { secret_prefix: '' },
+    { headers: { 'X-Private': 'new-value' } },
+  ])('invalidates token cache when request/auth configuration changes: %j', async (server) => {
+    values['local:token_status'] = { expires_at: null, checked_at: 'old' };
+    expect(
+      await request({
+        type: 'SET_CONFIG',
+        payload: {
+          config: {
+            ...storedConfig,
+            server: { ...storedConfig.server, ...server },
+          },
+        },
+      })
+    ).toMatchObject({ success: true });
+    expect(values['local:token_status']).toBeUndefined();
+  });
+
+  it('keeps a valid cache and existing credentials when saving only local preferences', async () => {
+    const cached = { expires_at: null, checked_at: 'old' };
+    values['local:token_status'] = cached;
+    expect(
+      await request({
+        type: 'SET_CONFIG',
+        payload: {
+          config: {
+            debug: { enabled: true },
+          } as Config,
+        },
+      })
+    ).toMatchObject({ success: true });
+    expect(values['local:token_status']).toEqual(cached);
+    expect(values['local:config']).toMatchObject({
+      server: storedConfig.server,
+      debug: { enabled: true },
+    });
   });
 
   it('preserves the primary error when failure history also fails', async () => {

@@ -25,6 +25,9 @@ vi.mock('wxt/storage', () => ({
         }
         return value as T;
       },
+      removeValue: async () => {
+        delete mockValues[key];
+      },
       setValue: async (value: T) => {
         mockValues[key] = value;
       },

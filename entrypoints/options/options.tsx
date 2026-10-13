@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
-import type { Config, DebugLogs, ImportedConfig } from '../../src/shared/schema';
+import type { Config, DebugLogs } from '../../src/shared/schema';
 import { DEBUG_LOG_LEVELS } from '../../src/shared/schema';
-import { getServerTargets } from '../../src/shared/config';
-import { mergeImportedConfig } from '../../src/shared/storage';
+import {
+  getServerTargets,
+  mergeImportedConfig,
+  parseImportedConfigText,
+} from '../../src/shared/config';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
 
@@ -31,17 +34,12 @@ function Options() {
   async function save() {
     if (!config) return;
 
-    if (!config.server.secret.trim()) {
-      setStatus(t('serverSecretRequired'));
-      return;
-    }
-    if (!config.server.base.trim() && !config.server.create_product_endpoint.trim()) {
-      setStatus(t('serverEndpointRequired'));
-      return;
-    }
-
     try {
-      await sendMessage({ type: 'SET_CONFIG', payload: { config } });
+      const saved = await sendMessage<{ success: boolean; error?: string }>({
+        type: 'SET_CONFIG',
+        payload: { config },
+      });
+      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       setStatus(t('configSaved'));
       await load();
     } catch (err) {
@@ -81,15 +79,6 @@ function Options() {
     }
   }
 
-  function decodeBase64(value: string): string {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new TextDecoder().decode(bytes);
-  }
-
   async function importConfig() {
     if (!config) return;
     const raw = importText.trim();
@@ -98,46 +87,13 @@ function Options() {
       return;
     }
 
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(raw);
-    } catch {
-      try {
-        const cleaned = raw.replace(/\s/g, '');
-        const decoded = decodeBase64(cleaned);
-        parsed = JSON.parse(decoded);
-      } catch {
-        setStatus(t('importInvalidJson'));
-        return;
-      }
-    }
-
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      setStatus(t('importMustBeObject'));
-      return;
-    }
-
-    if ((parsed as ImportedConfig).server !== undefined) {
-      const server = (parsed as ImportedConfig).server;
-      if (typeof server !== 'object' || server === null || Array.isArray(server)) {
-        setStatus(t('importServerMustBeObject'));
-        return;
-      }
-    }
-
-    try {
-      const merged = mergeImportedConfig(config, parsed as ImportedConfig);
-
-      if (!merged.server.secret.trim()) {
-        setStatus(t('importSecretRequired'));
-        return;
-      }
-      if (!merged.server.base.trim() && !merged.server.create_product_endpoint.trim()) {
-        setStatus(t('importEndpointRequired'));
-        return;
-      }
-
-      await sendMessage({ type: 'SET_CONFIG', payload: { config: merged } });
+      const merged = mergeImportedConfig(config, parseImportedConfigText(raw));
+      const saved = await sendMessage<{ success: boolean; error?: string }>({
+        type: 'SET_CONFIG',
+        payload: { config: merged },
+      });
+      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       setStatus(t('importSaved'));
       setImportText('');
       setShowImport(false);
@@ -154,7 +110,11 @@ function Options() {
       debug: { ...config.debug, enabled: !config.debug.enabled },
     };
     try {
-      await sendMessage({ type: 'SET_CONFIG', payload: { config: nextConfig } });
+      const saved = await sendMessage<{ success: boolean; error?: string }>({
+        type: 'SET_CONFIG',
+        payload: { config: nextConfig },
+      });
+      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       await load();
       setStatus(t(nextConfig.debug.enabled ? 'debugEnabled' : 'debugDisabled'));
     } catch (err) {
@@ -285,7 +245,7 @@ function Options() {
             className="options-input"
             type="text"
             value={config.server.secret_prefix ?? ''}
-            onChange={(e) => updateServer({ secret_prefix: e.target.value || undefined })}
+            onChange={(e) => updateServer({ secret_prefix: e.target.value })}
             placeholder="Bearer"
           />
           <p className="options-hint">{t('tokenPrefixHint')}</p>

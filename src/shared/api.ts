@@ -13,7 +13,7 @@ import type {
   Logger,
 } from './schema';
 import { createLogger, redactText } from './logger';
-import { resolveEndpoint } from './config';
+import { resolveEndpoint, validateServerReady } from './config';
 export { isAbsoluteUrl, resolveEndpoint } from './config';
 
 const SENSITIVE_HEADER_RE = /secret|authorization|token|password|cookie|api[-_]?key/i;
@@ -209,6 +209,7 @@ export async function submitCreateProduct(
   payload: CreateProductPayload,
   server: ServerConfig
 ): Promise<CreateProductSuccessResponse> {
+  server = validateServerReady(server);
   const secrets = [server.secret, ...Object.values(server.headers ?? {})];
   const sensitiveHeaders = [
     server.secret_header?.trim() || 'Authorization',
@@ -318,6 +319,7 @@ export async function submitCreateProduct(
  * 测试后端连接：请求 current_user_endpoint，验证鉴权与连通性。
  */
 export async function testBackendConnection(server: ServerConfig): Promise<unknown> {
+  server = validateServerReady(server);
   const secrets = [server.secret, ...Object.values(server.headers ?? {})];
   const sensitiveHeaders = [
     server.secret_header?.trim() || 'Authorization',

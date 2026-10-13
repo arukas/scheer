@@ -1,7 +1,12 @@
 import { defineBackground } from 'wxt/sandbox';
 import { storage } from 'wxt/storage';
 import { DEFAULT_DEBUG_LOGS, DEFAULT_CONFIG } from '../src/shared/schema';
-import type { CreateProductPayload, HistoryItem, TokenStatus } from '../src/shared/schema';
+import type {
+  CreateProductPayload,
+  HistoryItem,
+  TokenStatus,
+  ServerConfig,
+} from '../src/shared/schema';
 import {
   getConfig,
   setConfig,
@@ -10,7 +15,8 @@ import {
   exportDebugLogs,
   appendHistory,
   getTokenStatus,
-  setTokenStatus,
+  setTokenStatusForServer,
+  getConfigRevision,
 } from '../src/shared/storage';
 import { createLogger } from '../src/shared/logger';
 import { onMessage } from '../src/shared/messaging';
@@ -91,18 +97,15 @@ export default defineBackground(() => {
       }
 
       case 'SET_CONFIG': {
-        const { config } = (
-          message as { payload: { config: import('../src/shared/schema').Config } }
-        ).payload;
-        await setConfig(config);
-        // 同步更新 debug_logs 的 enabled / persist / maxEntries / level
-        const logs = await getDebugLogs();
-        logs.enabled = config.debug.enabled;
-        logs.persist = config.debug.persist;
-        logs.maxEntries = config.debug.maxEntries;
-        logs.level = config.debug.level;
-        await storage.setItem('local:debug_logs', logs);
-        sendResponse({ success: true });
+        try {
+          const config = await setConfig(message.payload.config);
+          const logs = await getDebugLogs();
+          Object.assign(logs, config.debug);
+          await storage.setItem('local:debug_logs', logs);
+          sendResponse({ success: true });
+        } catch (err) {
+          sendResponse({ success: false, error: err instanceof Error ? err.message : String(err) });
+        }
         break;
       }
 
@@ -210,8 +213,9 @@ export default defineBackground(() => {
           if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }
+          const revision = getConfigRevision();
           const data = await testBackendConnection(config.server);
-          await saveTokenStatus(data);
+          await saveTokenStatus(data, config.server, revision);
           sendResponse({ success: true, data });
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
@@ -232,8 +236,10 @@ export default defineBackground(() => {
           if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }
+          const revision = getConfigRevision();
           const data = await testBackendConnection(config.server);
-          const status = await saveTokenStatus(data);
+          const status = await saveTokenStatus(data, config.server, revision);
+          if (!status) throw new Error('配置已变更，请重新查询 Token 状态');
           sendResponse({ success: true, data: status });
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
@@ -353,13 +359,17 @@ export default defineBackground(() => {
    * 从当前用户信息接口响应中解析 token_expires_at 并缓存。
    * 字段缺失或无法解析时按永久有效（expires_at 为 null）处理。
    */
-  async function saveTokenStatus(meResponse: unknown): Promise<TokenStatus> {
+  async function saveTokenStatus(
+    meResponse: unknown,
+    server: ServerConfig,
+    revision: number
+  ): Promise<TokenStatus | null> {
     const status: TokenStatus = {
       expires_at: extractTokenExpiresAt(meResponse),
       checked_at: new Date().toISOString(),
     };
     try {
-      await setTokenStatus(status);
+      if (!(await setTokenStatusForServer(status, server, revision))) return null;
     } catch (err) {
       log.warn('缓存 Token 有效期状态失败', { error: (err as Error).message });
     }
