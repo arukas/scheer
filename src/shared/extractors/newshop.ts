@@ -64,15 +64,21 @@ function convertTags(tags: unknown): string[] | undefined {
 
 function convertOptions(options: RawObject[]): ProductOption[] {
   if (!Array.isArray(options)) return [];
-  return options.map((opt, idx) => {
-    // NewShop API 中 position 可能是 0-based，统一转成 1-based
-    const rawPosition = Number(opt.position ?? idx);
-    return {
+  return options
+    .map((opt) => {
+      const position =
+        typeof opt.position === 'number' ||
+        (typeof opt.position === 'string' && opt.position.trim())
+          ? Number(opt.position)
+          : NaN;
+      return { opt, order: Number.isInteger(position) && position >= 0 ? position : Infinity };
+    })
+    .sort((a, b) => a.order - b.order)
+    .map(({ opt }, index) => ({
       name: String(opt.name ?? ''),
-      position: rawPosition >= 1 ? rawPosition : rawPosition + 1,
+      position: index + 1,
       values: Array.isArray(opt.value) ? opt.value.map(String) : [],
-    };
-  });
+    }));
 }
 
 function convertImages(gallery: RawObject[], featureImage?: RawObject | null): ProductImage[] {

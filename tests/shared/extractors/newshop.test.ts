@@ -150,4 +150,53 @@ describe('extractNewshopProduct', () => {
     fetchMock.mockResolvedValueOnce(createFetchResponse({ ok: false, status: 404, text: '' }));
     await expect(extractNewshopProduct('https://example.com/products/missing')).rejects.toThrow();
   });
+
+  it.each([
+    { positions: [0, 1], order: [0, 1] },
+    { positions: [1, 2], order: [0, 1] },
+    { positions: [undefined, undefined], order: [0, 1] },
+    { positions: [2, 0, 1], order: [1, 2, 0] },
+    { positions: [1, 1, 0], order: [2, 0, 1] },
+    { positions: ['1', '0'], order: [1, 0] },
+    {
+      positions: [undefined, 2, 'bad', 0, null, -1, '', false, 1.5],
+      order: [3, 1, 0, 2, 4, 5, 6, 7, 8],
+    },
+  ])(
+    'sorts and renumbers options while preserving variant alignment: $positions',
+    async ({ positions, order }) => {
+      const attrs = positions.map((position, i) => ({
+        name: `Option${i}`,
+        value: [`Value${i}`],
+        position,
+      }));
+      fetchMock.mockResolvedValueOnce(
+        createFetchResponse({
+          ok: true,
+          contentType: 'application/json',
+          text: JSON.stringify({
+            ...sampleResponse,
+            variant_attrs: attrs,
+            variants: [
+              {
+                ...sampleResponse.variants[0],
+                attrs: attrs.map((attr) => ({ name: attr.name, value: attr.value[0] })).reverse(),
+              },
+            ],
+          }),
+        })
+      );
+      const { product } = await extractNewshopProduct('https://example.com/products/test');
+      expect(product.options).toEqual(
+        order.map((index, position) => ({
+          name: `Option${index}`,
+          position: position + 1,
+          values: [`Value${index}`],
+        }))
+      );
+      expect(product.variants[0].options).toEqual(
+        order.map((index) => ({ name: `Option${index}`, value: `Value${index}` }))
+      );
+    }
+  );
 });
