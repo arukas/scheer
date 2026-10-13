@@ -70,6 +70,27 @@ describe('extractShoplineProduct', () => {
     global.fetch = fetchMock;
   });
 
+  it.each([
+    [1999, 3999, '39.99'],
+    ['1999', '3999', '39.99'],
+    [1999, undefined, '19.99'],
+    [1999, null, '19.99'],
+    [1999, 999, '19.99'],
+  ])('converts price=%s and compare=%s from cents', async (price, compare, expected) => {
+    const sample = structuredClone(sampleResponse);
+    const variant = sample.products[0].variants[0] as Record<string, unknown>;
+    variant.price = price;
+    variant.compare_at_price = compare;
+    fetchMock.mockResolvedValueOnce(
+      createFetchResponse({ ok: true, text: JSON.stringify(sample) })
+    );
+    const result = await extractShoplineProduct(
+      'https://shoplinedemo.myshopline.com/products/test'
+    );
+    expect(result.product.variants[0].price).toBe('19.99');
+    expect(result.product.variants[0].compare_at_price).toBe(expected);
+  });
+
   it('converts storefront API response to CreateProductPayload', async () => {
     fetchMock.mockResolvedValueOnce(
       createFetchResponse({

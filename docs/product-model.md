@@ -215,3 +215,5 @@
 | TikTok     | `src/shared/extractors/tiktok.ts`      | ✅ 已兼容 |
 | Amazon     | `src/shared/extractors/amazon.ts`      | ✅ 已兼容 |
 | 1688       | `src/shared/extractors/alibaba1688.ts` | ✅ 已兼容 |
+
+Shopline storefront 的售价和比较价都以分表示，适配器统一除以 100 后映射：`1999/3999 → 19.99/39.99`。缺失或低于售价的比较价继续回退到售价；其他平台由各自适配器处理单位。

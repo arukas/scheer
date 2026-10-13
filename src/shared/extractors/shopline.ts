@@ -164,7 +164,7 @@ function convertVariants(variants: RawObject[], productOptions: ProductOption[])
       position: idx + 1,
       title: String(v.title ?? ''),
       price,
-      compare_at_price: formatCompareAtPrice(v.compare_at_price, price),
+      compare_at_price: formatCompareAtPrice(convertPrice(v.compare_at_price), price),
       sku: toStringOrUndefined(v.sku),
       barcode: toStringOrUndefined(v.barcode),
       options: buildVariantOptions(v, productOptions),
