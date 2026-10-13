@@ -9,11 +9,15 @@ import {
   exportDebugLogs,
   mergeWithDefaultConfig,
   mergeImportedConfig,
+  appendHistory,
+  getHistory,
 } from '@/shared/storage';
 import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS } from '@/shared/schema';
 import type { Config } from '@/shared/schema';
 
 const mockValues: Record<string, unknown> = {};
+let failDebugWrite = false;
+const enabledLogs = { ...DEFAULT_DEBUG_LOGS, enabled: true, persist: true, entries: [] };
 
 vi.mock('wxt/storage', () => ({
   storage: {
@@ -21,20 +25,28 @@ vi.mock('wxt/storage', () => ({
       getValue: async (): Promise<T> => {
         const value = mockValues[key] as T | undefined;
         if (value === undefined && opts?.fallback !== undefined) {
-          return opts.fallback;
+          return structuredClone(opts.fallback);
         }
-        return value as T;
+        return structuredClone(value) as T;
       },
       removeValue: async () => {
         delete mockValues[key];
       },
       setValue: async (value: T) => {
-        mockValues[key] = value;
+        if (key === 'local:debug_logs' && failDebugWrite) {
+          failDebugWrite = false;
+          throw new Error('quota');
+        }
+        mockValues[key] = structuredClone(value);
       },
     }),
-    getItem: async (key: string) => mockValues[key],
+    getItem: async (key: string) => structuredClone(mockValues[key]),
     setItem: async (key: string, value: unknown) => {
-      mockValues[key] = value;
+      if (key === 'local:debug_logs' && failDebugWrite) {
+        failDebugWrite = false;
+        throw new Error('quota');
+      }
+      mockValues[key] = structuredClone(value);
     },
   },
 }));
@@ -42,6 +54,7 @@ vi.mock('wxt/storage', () => ({
 describe('storage', () => {
   beforeEach(() => {
     Object.keys(mockValues).forEach((k) => delete mockValues[k]);
+    failDebugWrite = false;
   });
 
   it('returns default config when not set', async () => {
@@ -62,7 +75,7 @@ describe('storage', () => {
   });
 
   it('appends debug log', async () => {
-    await setDebugLogs(DEFAULT_DEBUG_LOGS);
+    await setDebugLogs(enabledLogs);
     const entry = {
       timestamp: '2026-06-24T05:01:03.744Z',
       level: 'info' as const,
@@ -75,8 +88,18 @@ describe('storage', () => {
     expect(logs.entries[0].message).toBe('hello');
   });
 
+  it.each([
+    { enabled: false, persist: true, level: 'debug' as const },
+    { enabled: true, persist: false, level: 'debug' as const },
+    { enabled: true, persist: true, level: 'warn' as const },
+  ])('checks the latest persistence settings in the writer: %j', async (settings) => {
+    await setDebugLogs({ ...enabledLogs, ...settings });
+    await appendDebugLog({ timestamp: '1', level: 'info', context: 'test', message: 'ignored' });
+    expect((await getDebugLogs()).entries).toEqual([]);
+  });
+
   it('truncates old entries when maxEntries exceeded', async () => {
-    await setDebugLogs({ ...DEFAULT_DEBUG_LOGS, maxEntries: 2 });
+    await setDebugLogs({ ...enabledLogs, maxEntries: 2 });
     await appendDebugLog({ timestamp: '1', level: 'info', context: 'test', message: '1' });
     await appendDebugLog({ timestamp: '2', level: 'info', context: 'test', message: '2' });
     await appendDebugLog({ timestamp: '3', level: 'info', context: 'test', message: '3' });
@@ -225,5 +248,82 @@ describe('storage', () => {
         },
       }).server.headers
     ).toEqual(current.server.headers);
+  });
+
+  it('preserves concurrent log and history appends with independent storage copies', async () => {
+    await setDebugLogs(enabledLogs);
+    const entry = (message: string) => ({
+      timestamp: new Date().toISOString(),
+      level: 'info' as const,
+      context: 'test',
+      message,
+    });
+    await Promise.all([appendDebugLog(entry('first')), appendDebugLog(entry('second'))]);
+    expect((await getDebugLogs()).entries.map((entry) => entry.message)).toEqual([
+      'first',
+      'second',
+    ]);
+    const history = (id: string) => ({
+      id,
+      source_url: 'https://shop.example.test/test',
+      platform: 'shopify' as const,
+      status: 'success' as const,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    await Promise.all([appendHistory(history('first')), appendHistory(history('second'))]);
+    expect((await getHistory()).map((item) => item.id)).toEqual(['second', 'first']);
+  });
+
+  it('orders clear/append and synchronizes config without losing entries', async () => {
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level: 'info' as const,
+      context: 'test',
+      message: 'old',
+    };
+    await setDebugLogs({ ...enabledLogs, entries: [entry] });
+    await Promise.all([clearDebugLogs(), appendDebugLog({ ...entry, message: 'new' })]);
+    expect((await getDebugLogs()).entries.map((entry) => entry.message)).toEqual(['new']);
+    await Promise.all([
+      setConfig({ debug: { ...enabledLogs, level: 'debug' } }),
+      appendDebugLog({ ...entry, level: 'debug', message: 'debug' }),
+    ]);
+    expect(await getDebugLogs()).toMatchObject({
+      level: 'debug',
+      entries: [{ message: 'new' }, { message: 'debug' }],
+    });
+    await Promise.all([appendDebugLog(entry), clearDebugLogs()]);
+    expect((await getDebugLogs()).entries).toEqual([]);
+  });
+
+  it('lets later queue tasks run after a write fails', async () => {
+    await setDebugLogs(enabledLogs);
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level: 'info' as const,
+      context: 'test',
+      message: 'first',
+    };
+    failDebugWrite = true;
+    await expect(appendDebugLog(entry)).rejects.toThrow('quota');
+    await appendDebugLog({ ...entry, message: 'second' });
+    expect((await getDebugLogs()).entries.map((entry) => entry.message)).toEqual(['second']);
+  });
+
+  it('preserves history retention and zero-day unlimited retention', async () => {
+    const old = {
+      id: 'old',
+      source_url: 'https://shop.example.test/test',
+      platform: 'shopify' as const,
+      status: 'success' as const,
+      created_at: '2000-01-01T00:00:00Z',
+      updated_at: '2000-01-01T00:00:00Z',
+    };
+    await appendHistory(old);
+    expect(await getHistory()).toEqual([]);
+    await setConfig({ storage: { keep_history_days: 0 } });
+    await appendHistory(old);
+    expect(await getHistory()).toEqual([old]);
   });
 });

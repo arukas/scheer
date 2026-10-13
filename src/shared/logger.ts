@@ -7,7 +7,15 @@
  */
 
 import type { Logger, DebugLogEntry, DebugLogLevel } from './schema';
-import { appendDebugLog, getDebugLogs } from './storage';
+import { getDebugLogs } from './storage';
+import { sendMessage } from './messaging';
+
+let logWriter: ((entry: DebugLogEntry) => Promise<void>) | null = null;
+
+/** 后台注册直接写入函数；其余上下文只提交写入消息。 */
+export function setLogWriter(writer: typeof logWriter): void {
+  logWriter = writer;
+}
 
 const SENSITIVE_KEY_RE = /secret|authorization|token|password|cookie|api[-_]?key/i;
 const BEARER_RE = /^Bearer\s+/i;
@@ -144,9 +152,14 @@ function log(
 
       // storage 写入规则：enabled && persist && 满足 level 过滤
       if (logs.enabled && logs.persist && shouldLog(level, configLevel, logs.enabled)) {
-        return appendDebugLog(entry).catch((err) => {
-          console.error('[logger] failed to persist debug log', redactText(String(err), secrets));
-        });
+        const writing = logWriter
+          ? logWriter(entry)
+          : sendMessage({ type: 'APPEND_DEBUG_LOG', payload: { entry } });
+        return writing
+          .then(() => {})
+          .catch((err) => {
+            console.error('[logger] failed to persist debug log', redactText(String(err), secrets));
+          });
       }
     })
     .catch((err) => {

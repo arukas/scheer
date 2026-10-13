@@ -10,6 +10,7 @@
  */
 
 import { storage } from 'wxt/storage';
+import { sendMessage } from './messaging';
 import { ConfigError, isPlainObject, sanitizeImportedConfig as sanitizeConfig } from './config';
 import type { ImportedConfig } from './schema';
 
@@ -209,9 +210,9 @@ export async function getPendingImport(): Promise<PendingImport | null> {
 }
 
 export async function setPendingImport(pending: PendingImport): Promise<void> {
-  return pendingImportItem.setValue(pending);
+  await sendMessage({ type: 'SET_PENDING_IMPORT', payload: { pending } });
 }
 
 export async function clearPendingImport(): Promise<void> {
-  return pendingImportItem.removeValue();
+  await sendMessage({ type: 'CLEAR_PENDING_IMPORT' });
 }

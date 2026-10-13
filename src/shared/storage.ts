@@ -11,7 +11,7 @@
 
 import { storage } from 'wxt/storage';
 import type { Config, DebugLogs, DebugLogEntry, HistoryItem, TokenStatus } from './schema';
-import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS } from './schema';
+import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS, DEBUG_LOG_LEVELS } from './schema';
 import { mergeWithDefaultConfig, validateConfig, serverConfigKey } from './config';
 import type { ServerConfig } from './schema';
 export { mergeWithDefaultConfig, mergeImportedConfig } from './config';
@@ -52,6 +52,10 @@ export async function setConfig(input: unknown): Promise<Config> {
       configRevision++;
     }
     await configItem.setValue(config);
+    const logs = await getDebugLogs();
+    Object.assign(logs, config.debug);
+    logs.entries = logs.entries.slice(-logs.maxEntries);
+    await debugLogsItem.setValue(logs);
     return config;
   });
 }
@@ -83,22 +87,30 @@ export async function getDebugLogs(): Promise<DebugLogs> {
 }
 
 export async function setDebugLogs(logs: DebugLogs): Promise<void> {
-  return debugLogsItem.setValue(logs);
+  return queueStateWrite(() => debugLogsItem.setValue(logs));
 }
 
 export async function appendDebugLog(entry: DebugLogEntry): Promise<void> {
-  const logs = await getDebugLogs();
-  logs.entries.push(entry);
-  if (logs.entries.length > logs.maxEntries) {
-    logs.entries = logs.entries.slice(logs.entries.length - logs.maxEntries);
-  }
-  await setDebugLogs(logs);
+  return queueStateWrite(async () => {
+    const logs = await getDebugLogs();
+    if (
+      !logs.enabled ||
+      !logs.persist ||
+      DEBUG_LOG_LEVELS.indexOf(entry.level) < DEBUG_LOG_LEVELS.indexOf(logs.level ?? 'info')
+    )
+      return;
+    logs.entries.push(entry);
+    logs.entries = logs.entries.slice(-logs.maxEntries);
+    await debugLogsItem.setValue(logs);
+  });
 }
 
 export async function clearDebugLogs(): Promise<void> {
-  const logs = await getDebugLogs();
-  logs.entries = [];
-  await setDebugLogs(logs);
+  return queueStateWrite(async () => {
+    const logs = await getDebugLogs();
+    logs.entries = [];
+    await debugLogsItem.setValue(logs);
+  });
 }
 
 /**
@@ -159,14 +171,16 @@ function isHistoryItemExpired(item: HistoryItem, keepDays: number): boolean {
 }
 
 export async function appendHistory(item: HistoryItem): Promise<void> {
-  const config = await getConfig();
-  const keepDays = config.storage?.keep_history_days ?? 30;
+  return queueStateWrite(async () => {
+    const config = await getConfig();
+    const keepDays = config.storage?.keep_history_days ?? 30;
 
-  const history = await getHistory();
-  history.unshift(item);
+    const history = await getHistory();
+    history.unshift(item);
 
-  // 清理过期记录，避免 storage 无限增长
-  const filtered =
-    keepDays > 0 ? history.filter((h) => !isHistoryItemExpired(h, keepDays)) : history;
-  await historyItem.setValue(filtered);
+    // 清理过期记录，避免 storage 无限增长
+    const filtered =
+      keepDays > 0 ? history.filter((h) => !isHistoryItemExpired(h, keepDays)) : history;
+    await historyItem.setValue(filtered);
+  });
 }

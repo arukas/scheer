@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { submitCreateProduct, testBackendConnection } from '@/shared/api';
-import { exportDebugLogs, getDebugLogs, setDebugLogs } from '@/shared/storage';
+import { exportDebugLogs, getDebugLogs, setDebugLogs, appendDebugLog } from '@/shared/storage';
+import { setLogWriter } from '@/shared/logger';
 import { DEFAULT_CONFIG, DEFAULT_DEBUG_LOGS } from '@/shared/schema';
 import type { CreateProductPayload } from '@/shared/schema';
 
@@ -30,6 +31,7 @@ describe('API log credential boundaries', () => {
     vi.unstubAllGlobals();
   });
   beforeEach(async () => {
+    setLogWriter(appendDebugLog);
     Object.keys(values).forEach((key) => delete values[key]);
     await setDebugLogs({
       ...DEFAULT_DEBUG_LOGS,

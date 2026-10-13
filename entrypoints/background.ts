@@ -1,6 +1,5 @@
 import { defineBackground } from 'wxt/sandbox';
 import { storage } from 'wxt/storage';
-import { DEFAULT_DEBUG_LOGS, DEFAULT_CONFIG } from '../src/shared/schema';
 import type { HistoryItem, TokenStatus, ServerConfig } from '../src/shared/schema';
 import {
   getConfig,
@@ -9,41 +8,32 @@ import {
   clearDebugLogs,
   exportDebugLogs,
   appendHistory,
+  appendDebugLog,
+  queueStateWrite,
   getTokenStatus,
   setTokenStatusForServer,
   getConfigRevision,
 } from '../src/shared/storage';
-import { createLogger } from '../src/shared/logger';
+import { createLogger, setLogWriter, sanitizePayload } from '../src/shared/logger';
 import { onMessage, sendTabMessage } from '../src/shared/messaging';
 import type { MessageRequest, MessageType, MessageResponses } from '../src/shared/messaging';
-import { validateConfig } from '../src/shared/config';
+import { isPlainObject, validateConfig } from '../src/shared/config';
 import { getPageStatus } from '../src/shared/platform';
 import type { PageStatus } from '../src/shared/platform';
 import { submitCreateProduct, testBackendConnection } from '../src/shared/api';
 import { extractTokenExpiresAt } from '../src/shared/token-status';
 import { t } from '../src/shared/i18n';
+import { sanitizeImportedConfig, isHttpOrigin } from '../src/shared/integration';
+import type { PendingImport } from '../src/shared/integration';
 
 export default defineBackground(() => {
   const log = createLogger('background/main');
 
-  // 安装/更新时初始化 storage 默认值
-  storage
-    .getItem<Record<string, unknown>>('local:debug_logs')
-    .then((existing) => {
-      if (!existing) {
-        return storage.setItem('local:debug_logs', DEFAULT_DEBUG_LOGS);
-      }
-    })
-    .catch((err) => console.error('[background] init debug_logs failed', err));
-
-  storage
-    .getItem<Record<string, unknown>>('local:config')
-    .then((existing) => {
-      if (!existing) {
-        return storage.setItem('local:config', DEFAULT_CONFIG);
-      }
-    })
-    .catch((err) => console.error('[background] init config failed', err));
+  setLogWriter(appendDebugLog);
+  const pendingItem = storage.defineItem<PendingImport | null>(
+    'session:pendingExternalConfigImport',
+    { fallback: null }
+  );
 
   log.debug('Service Worker 已启动');
 
@@ -80,14 +70,42 @@ export default defineBackground(() => {
       },
       SET_CONFIG: async (message) => {
         try {
-          const config = await setConfig(message.payload.config);
-          const logs = await getDebugLogs();
-          Object.assign(logs, config.debug);
-          await storage.setItem('local:debug_logs', logs);
+          await setConfig(message.payload.config);
           return { success: true };
         } catch (err) {
           return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
+      },
+      APPEND_DEBUG_LOG: async (message) => {
+        const entry = message.payload.entry;
+        await appendDebugLog({ ...entry, payload: sanitizePayload(entry.payload) });
+        return { success: true };
+      },
+      SET_PENDING_IMPORT: async (message, sender) => {
+        if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('bridge.html'))
+          throw new Error('只有 bridge 可申请导入');
+        const pending = message.payload.pending;
+        if (
+          !isPlainObject(pending) ||
+          typeof pending.requestId !== 'string' ||
+          !pending.requestId ||
+          typeof pending.sourceOrigin !== 'string' ||
+          !isHttpOrigin(pending.sourceOrigin) ||
+          !Number.isFinite(pending.receivedAt) ||
+          !Number.isFinite(pending.expiresAt) ||
+          pending.expiresAt <= pending.receivedAt ||
+          (pending.windowId !== undefined && !Number.isInteger(pending.windowId))
+        )
+          throw new Error('无效 pending');
+        const config = sanitizeImportedConfig(pending.config);
+        await queueStateWrite(() => pendingItem.setValue({ ...pending, config }));
+        return { success: true };
+      },
+      CLEAR_PENDING_IMPORT: async (_message, sender) => {
+        if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('import.html'))
+          throw new Error('只有确认页可结束导入');
+        await queueStateWrite(() => pendingItem.removeValue());
+        return { success: true };
       },
       GET_DEBUG_LOGS: async () => {
         const logs = await getDebugLogs();
@@ -212,7 +230,8 @@ export default defineBackground(() => {
         }
       },
     },
-    (_message, sender) => {
+    (message, sender) => {
+      if (message.type === 'APPEND_DEBUG_LOG' && sender.id === chrome.runtime.id) return;
       if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) {
         throw new Error('仅扩展内部页面可提交此请求');
       }

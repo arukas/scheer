@@ -27,12 +27,12 @@ vi.mock('wxt/storage', () => ({
       getValue: async (): Promise<T> => {
         const value = mockValues[key] as T | undefined;
         if (value === undefined && opts?.fallback !== undefined) {
-          return opts.fallback;
+          return structuredClone(opts.fallback);
         }
-        return value as T;
+        return structuredClone(value) as T;
       },
       setValue: async (value: T) => {
-        mockValues[key] = value;
+        mockValues[key] = structuredClone(value);
       },
       removeValue: async () => {
         delete mockValues[key];
@@ -40,7 +40,7 @@ vi.mock('wxt/storage', () => ({
     }),
     getItem: async (key: string) => mockValues[key],
     setItem: async (key: string, value: unknown) => {
-      mockValues[key] = value;
+      mockValues[key] = structuredClone(value);
     },
   },
 }));
@@ -69,6 +69,21 @@ function expectImportError(fn: () => unknown, code: string) {
 
 describe('integration', () => {
   beforeEach(() => {
+    vi.stubGlobal('chrome', {
+      runtime: {
+        sendMessage: vi.fn(
+          async (message: { type: string; payload?: { pending: PendingImport } }) => {
+            if (message.type === 'SET_PENDING_IMPORT')
+              mockValues['session:pendingExternalConfigImport'] = structuredClone(
+                message.payload!.pending
+              );
+            if (message.type === 'CLEAR_PENDING_IMPORT')
+              delete mockValues['session:pendingExternalConfigImport'];
+            return { success: true };
+          }
+        ),
+      },
+    });
     Object.keys(mockValues).forEach((k) => delete mockValues[k]);
   });
 

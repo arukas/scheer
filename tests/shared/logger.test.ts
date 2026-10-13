@@ -5,6 +5,7 @@ import {
   sanitizePayload,
   buildLogEntry,
   createLogger,
+  setLogWriter,
 } from '@/shared/logger';
 import type { DebugLogs } from '@/shared/schema';
 
@@ -101,6 +102,9 @@ describe('logger helpers', () => {
 
 describe('createLogger', () => {
   beforeEach(() => {
+    setLogWriter(async (entry) => {
+      await mockAppendDebugLog(entry);
+    });
     mockAppendDebugLog.mockClear();
     mockGetDebugLogs.mockClear();
   });
@@ -171,5 +175,47 @@ describe('createLogger', () => {
 
     await new Promise((r) => setTimeout(r, 10));
     expect(mockAppendDebugLog).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends foreground logs to the background without writing storage', async () => {
+    setLogWriter(null);
+    mockGetDebugLogs.mockResolvedValue({
+      enabled: true,
+      persist: true,
+      level: 'info',
+      entries: [],
+      maxEntries: 500,
+    });
+    const send = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal('chrome', { runtime: { sendMessage: send } });
+    await createLogger('popup').info('hello', { secret: 'private' });
+    expect(send).toHaveBeenCalledWith({
+      type: 'APPEND_DEBUG_LOG',
+      payload: {
+        entry: expect.objectContaining({ message: 'hello', payload: { secret: '<redacted>' } }),
+      },
+    });
+    expect(mockAppendDebugLog).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed writer once to console without recursively persisting it', async () => {
+    setLogWriter(null);
+    mockGetDebugLogs.mockResolvedValue({
+      enabled: true,
+      persist: true,
+      level: 'info',
+      entries: [],
+      maxEntries: 500,
+    });
+    const send = vi.fn(async () => {
+      throw new Error('quota placeholder-secret');
+    });
+    vi.stubGlobal('chrome', { runtime: { sendMessage: send } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await createLogger('popup', ['placeholder-secret']).info('hello');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('placeholder-secret');
+    error.mockRestore();
   });
 });

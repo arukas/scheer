@@ -159,6 +159,42 @@ describe('background request boundaries', () => {
     });
   });
 
+  it('accepts sanitized content logs but rejects privileged writes from content', async () => {
+    await request({
+      type: 'SET_CONFIG',
+      payload: {
+        config: {
+          ...storedConfig,
+          debug: { ...DEFAULT_CONFIG.debug, enabled: true, persist: true },
+        },
+      },
+    });
+    expect(
+      await request(
+        {
+          type: 'APPEND_DEBUG_LOG',
+          payload: {
+            entry: {
+              timestamp: new Date().toISOString(),
+              context: 'content',
+              level: 'info',
+              message: 'hello',
+              payload: { secret: 'private' },
+            },
+          },
+        },
+        pageStatus.url
+      )
+    ).toEqual({ success: true });
+    expect(values['local:debug_logs']).toMatchObject({
+      entries: [{ message: 'hello', payload: { secret: '<redacted>' } }],
+    });
+    expect(await request({ type: 'CLEAR_DEBUG_LOGS' }, pageStatus.url)).toMatchObject({
+      success: false,
+    });
+    expect(values['local:debug_logs']).toMatchObject({ entries: [{ message: 'hello' }] });
+  });
+
   it('returns extraction errors without submitting a product', async () => {
     vi.mocked(chrome.tabs.sendMessage).mockResolvedValueOnce(pageStatus).mockResolvedValueOnce({
       success: false,

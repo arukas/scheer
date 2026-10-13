@@ -1,6 +1,7 @@
 import type {
   Config,
   DebugLogs,
+  DebugLogEntry,
   PlatformKey,
   CreateProductPayload,
   CreateProductSuccessResponse,
@@ -8,6 +9,8 @@ import type {
 } from './schema';
 import { PLATFORM_KEYS } from './schema';
 import type { PageStatus } from './platform';
+import type { PendingImport } from './integration';
+import { DEBUG_LOG_LEVELS } from './schema';
 import { isPlainObject } from './config';
 
 export interface MessagePayloads {
@@ -16,6 +19,9 @@ export interface MessagePayloads {
   GET_PAGE_HTML: undefined;
   GET_CONFIG: undefined;
   SET_CONFIG: { config: Config };
+  APPEND_DEBUG_LOG: { entry: DebugLogEntry };
+  SET_PENDING_IMPORT: { pending: PendingImport };
+  CLEAR_PENDING_IMPORT: undefined;
   GET_DEBUG_LOGS: undefined;
   CLEAR_DEBUG_LOGS: undefined;
   EXPORT_DEBUG_LOGS: undefined;
@@ -50,6 +56,9 @@ export interface MessageResponses {
   };
   GET_CONFIG: Config;
   SET_CONFIG: { success: true };
+  APPEND_DEBUG_LOG: { success: true };
+  SET_PENDING_IMPORT: { success: true };
+  CLEAR_PENDING_IMPORT: { success: true };
   GET_DEBUG_LOGS: DebugLogs;
   CLEAR_DEBUG_LOGS: { success: true };
   EXPORT_DEBUG_LOGS: string;
@@ -92,6 +101,24 @@ function validateMessage(message: Record<string, unknown>): void {
     if (!isPlainObject(message.payload) || !isPlainObject(message.payload.config))
       throw new Error('消息缺少有效 config');
   }
+  if (message.type === 'APPEND_DEBUG_LOG') {
+    const entry = isPlainObject(message.payload) ? message.payload.entry : null;
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.timestamp !== 'string' ||
+      !Number.isFinite(Date.parse(entry.timestamp)) ||
+      typeof entry.context !== 'string' ||
+      typeof entry.message !== 'string' ||
+      !(DEBUG_LOG_LEVELS as readonly unknown[]).includes(entry.level) ||
+      (entry.payload !== undefined && !isPlainObject(entry.payload))
+    )
+      throw new Error('消息缺少有效日志条目');
+  }
+  if (
+    message.type === 'SET_PENDING_IMPORT' &&
+    (!isPlainObject(message.payload) || !isPlainObject(message.payload.pending))
+  )
+    throw new Error('消息缺少有效 pending');
   if (message.type === 'EXTRACT_PRODUCT') {
     if (
       !isPlainObject(message.payload) ||
