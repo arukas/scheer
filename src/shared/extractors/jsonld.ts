@@ -17,32 +17,33 @@ import { formatPrice } from '../price';
 
 type RawObject = Record<string, unknown>;
 
+function isRawObject(value: unknown): value is RawObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasType(node: RawObject, type: string): boolean {
+  return node['@type'] === type || (Array.isArray(node['@type']) && node['@type'].includes(type));
+}
+
 function parseLdJsonScripts(doc: Document): RawObject[] {
-  const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
   const result: RawObject[] = [];
-  scripts.forEach((script) => {
+  for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
     try {
-      const text = script.textContent?.trim() ?? '';
-      if (!text) return;
-      const parsed = JSON.parse(text);
-      if (Array.isArray(parsed)) {
-        result.push(...(parsed as RawObject[]));
-      } else {
-        result.push(parsed as RawObject);
-      }
+      const parsed: unknown = JSON.parse(script.textContent ?? '');
+      result.push(...(Array.isArray(parsed) ? parsed : [parsed]).filter(isRawObject));
     } catch {
-      // 忽略解析失败的 JSON-LD
+      // 无效 JSON-LD 脚本不影响后续脚本。
     }
-  });
+  }
   return result;
 }
 
-function findProductGraph(nodes: RawObject[]): RawObject | null {
+function findProductGraph(nodes: unknown[]): RawObject | null {
   for (const node of nodes) {
-    if (node['@type'] === 'Product') return node;
-    const graph = node['@graph'];
-    if (Array.isArray(graph)) {
-      const found = (graph as RawObject[]).find((item) => item['@type'] === 'Product');
+    if (!isRawObject(node)) continue;
+    if (hasType(node, 'Product')) return node;
+    if (Array.isArray(node['@graph'])) {
+      const found = findProductGraph(node['@graph']);
       if (found) return found;
     }
   }
@@ -91,45 +92,41 @@ function extractVariants(product: RawObject): {
   variants: ProductVariant[];
   options: { name: string; values: string[] } | null;
 } {
-  const offersRaw = product.offers;
-  const offers: RawObject[] = [];
-  if (Array.isArray(offersRaw)) {
-    offers.push(...(offersRaw as RawObject[]));
-  } else if (offersRaw && typeof offersRaw === 'object') {
-    offers.push(offersRaw as RawObject);
+  const offers = Array.isArray(product.offers) ? product.offers : [product.offers];
+  if (offers.length === 0 || !isRawObject(offers[0])) {
+    throw new Error('JSON-LD 缺少有效商品报价');
   }
-
-  if (offers.length === 0) {
-    // 没有 offers 时退化为一个默认 variant
-    return {
-      variants: [
-        {
-          position: 1,
-          title: 'Default Title',
-          options: [{ name: 'Title', value: 'Default Title' }],
-          price: '0',
-          grams: 0,
-        },
-      ],
-      options: { name: 'Title', values: ['Default Title'] },
-    };
+  if (offers.length > 1) {
+    throw new Error('JSON-LD 多个报价无法确定商品规格，暂不支持');
   }
-
-  const variants = offers.map((offer, idx) => {
-    const sku = toStringOrUndefined(offer.sku);
-    const price = formatPrice(offer.price);
-    return {
-      source_variant_id: toStringOrUndefined(offer.sku) ?? String(idx + 1),
-      position: idx + 1,
-      title: toStringOrUndefined(offer.name) ?? 'Default Title',
-      options: [{ name: 'Title', value: 'Default Title' }],
-      price,
-      sku,
-      grams: 0,
-    };
-  });
-
-  return { variants, options: { name: 'Title', values: ['Default Title'] } };
+  const offer = offers[0];
+  if (hasType(offer, 'AggregateOffer')) {
+    throw new Error('JSON-LD 范围报价暂不支持，请提供明确的商品单价');
+  }
+  const raw = offer.price;
+  const price =
+    typeof raw === 'number' ||
+    (typeof raw === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim()))
+      ? Number(raw)
+      : NaN;
+  if (!Number.isFinite(price) || price < 0) {
+    throw new Error('JSON-LD 商品报价缺少有效单价');
+  }
+  const sku = toStringOrUndefined(offer.sku);
+  return {
+    variants: [
+      {
+        source_variant_id: sku,
+        position: 1,
+        title: 'Default Title',
+        options: [{ name: 'Title', value: 'Default Title' }],
+        price: formatPrice(price),
+        sku,
+        grams: 0,
+      },
+    ],
+    options: { name: 'Title', values: ['Default Title'] },
+  };
 }
 
 function buildProduct(product: RawObject, url: string): Product {

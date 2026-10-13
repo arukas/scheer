@@ -145,6 +145,18 @@ describe('background request boundaries', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('returns extraction errors without submitting a product', async () => {
+    vi.mocked(chrome.tabs.sendMessage).mockResolvedValueOnce(pageStatus).mockResolvedValueOnce({
+      success: false,
+      error: 'JSON-LD 范围报价暂不支持',
+    });
+    expect(await request({ type: 'CREATE_PRODUCT' })).toMatchObject({
+      success: false,
+      error: 'JSON-LD 范围报价暂不支持',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('preserves the primary error when failure history also fails', async () => {
     fail.history = true;
     vi.mocked(fetch).mockRejectedValueOnce(new Error('primary request failed'));

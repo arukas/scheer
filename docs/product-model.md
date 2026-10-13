@@ -217,3 +217,5 @@
 | 1688       | `src/shared/extractors/alibaba1688.ts` | ✅ 已兼容 |
 
 Shopline storefront 的售价和比较价都以分表示，适配器统一除以 100 后映射：`1999/3999 → 19.99/39.99`。缺失或低于售价的比较价继续回退到售价；其他平台由各自适配器处理单位。
+
+JSON-LD 当前只导入单个 Offer 的明确单价（数字或数字字符串，有限且非负，显式 0 有效）。缺失/非法价格、无 offers、AggregateOffer 范围报价会给出采集错误。报价数组仅支持单元素；多个商家报价无法确认规格时拒绝，不以 lowPrice 代替 SKU 售价，也不伪造变体 ID。Shopline 降级与 WordPress 使用相同边界。
