@@ -3,7 +3,6 @@ import { createLogger } from '../src/shared/logger';
 import { getPageStatus } from '../src/shared/platform';
 import { onMessage } from '../src/shared/messaging';
 import { extractProduct } from '../src/shared/extract';
-import { t } from '../src/shared/i18n';
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -19,72 +18,30 @@ export default defineContentScript({
     const log = createLogger('content/main');
 
     // 先注册消息监听，确保即使后面的异步探测失败，popup/background 也能与本脚本通信
-    onMessage(async (message, _sender, sendResponse) => {
-      if (typeof message !== 'object' || !message.type) return;
-
-      if (message.type === 'PING') {
-        sendResponse({ ok: true });
-        return;
-      }
-
-      if (message.type === 'GET_PAGE_STATUS') {
-        try {
-          const current = await getPageStatus(location.href, document.documentElement.outerHTML);
-          log.debug('响应 GET_PAGE_STATUS', current);
-          sendResponse(current);
-        } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          log.error('GET_PAGE_STATUS 失败', { error });
-          sendResponse({
-            url: location.href,
-            platform: null,
-            canExtract: false,
-            reason: t('detectionFailed', error),
-          });
-        }
-        return;
-      }
-
-      if (message.type === 'GET_PAGE_HTML') {
-        try {
-          const html = document.documentElement.outerHTML;
-          const maxLength = 1_000_000;
-          const truncated = html.length > maxLength;
-          sendResponse({
-            url: location.href,
-            title: document.title,
-            html: truncated ? html.slice(0, maxLength) : html,
-            truncated,
-            originalLength: html.length,
-          });
-        } catch (err) {
-          sendResponse({
-            url: location.href,
-            title: document.title,
-            html: '',
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        return;
-      }
-
-      if (message.type === 'EXTRACT_PRODUCT') {
-        try {
-          const platform = message.payload?.platform;
-          if (!platform) {
-            throw new Error('消息缺少 platform 参数');
-          }
-          log.info('开始采集商品', { platform, url: location.href });
-          const payload = await extractProduct(location.href, platform, document);
-          log.info('采集完成', { platform, source_product_id: payload.source_product_id });
-          sendResponse({ success: true, payload });
-        } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          log.error('采集失败', { error });
-          sendResponse({ success: false, error });
-        }
-        return;
-      }
+    onMessage({
+      PING: () => ({ ok: true }),
+      GET_PAGE_STATUS: async () => {
+        const current = await getPageStatus(location.href, document.documentElement.outerHTML);
+        log.debug('响应 GET_PAGE_STATUS', current);
+        return current;
+      },
+      GET_PAGE_HTML: () => {
+        const html = document.documentElement.outerHTML;
+        return {
+          url: location.href,
+          title: document.title,
+          html: html.slice(0, 1_000_000),
+          truncated: html.length > 1_000_000,
+          originalLength: html.length,
+        };
+      },
+      EXTRACT_PRODUCT: async (message) => {
+        const { platform } = message.payload;
+        log.info('开始采集商品', { platform, url: location.href });
+        const payload = await extractProduct(location.href, platform, document);
+        log.info('采集完成', { platform, source_product_id: payload.source_product_id });
+        return { success: true, payload };
+      },
     });
 
     try {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
-import type { CreateProductResponse, RefreshTokenStatusResponse } from '../../src/shared/messaging';
+import type { CreateProductResponse } from '../../src/shared/messaging';
 import type { Config, TokenStatus } from '../../src/shared/schema';
 import type { PageStatus } from '../../src/shared/platform';
 import { validateServerReady } from '../../src/shared/config';
@@ -96,15 +96,16 @@ function Popup() {
     try {
       const [permission, pageStatus, cfg] = await Promise.all([
         checkHostPermission(),
-        sendMessage<PageStatus>({ type: 'GET_PAGE_STATUS' }),
-        sendMessage<Config>({ type: 'GET_CONFIG' }),
+        sendMessage({ type: 'GET_PAGE_STATUS' }),
+        sendMessage({ type: 'GET_CONFIG' }),
       ]);
       setHasHostPermission(permission);
       setStatus(pageStatus);
       setConfig(cfg);
       void refreshTokenStatus(cfg);
     } catch (err) {
-      console.error('Popup 刷新失败', err);
+      setStatus({ url: '', platform: null, canExtract: false, reason: String(err) });
+      setTokenState('unknown');
     }
   }
 
@@ -113,14 +114,14 @@ function Popup() {
     if (!isServerConfigReady(cfg)) return;
 
     try {
-      const cached = await sendMessage<TokenStatus | null>({ type: 'GET_TOKEN_STATUS' });
+      const cached = await sendMessage({ type: 'GET_TOKEN_STATUS' });
       if (cached) setTokenState(cached);
     } catch {
       // 缓存读取失败时继续走实时查询
     }
 
     try {
-      const result = await sendMessage<RefreshTokenStatusResponse>({
+      const result = await sendMessage({
         type: 'REFRESH_TOKEN_STATUS',
       });
       if (result.success) {
@@ -148,7 +149,7 @@ function Popup() {
     setSubmitting(true);
     setSubmitResult(null);
     try {
-      const result = await sendMessage<CreateProductResponse>({ type: 'CREATE_PRODUCT' });
+      const result = await sendMessage({ type: 'CREATE_PRODUCT' });
       setSubmitResult(result);
     } catch (err) {
       setSubmitResult({ success: false, error: err instanceof Error ? err.message : String(err) });

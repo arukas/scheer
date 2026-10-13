@@ -21,12 +21,12 @@ function Options() {
   const [showImport, setShowImport] = useState<boolean>(false);
 
   useEffect(() => {
-    load();
+    void load().catch((err) => setStatus(t('saveFailed', String(err))));
   }, []);
 
   async function load() {
-    const cfg = await sendMessage<Config>({ type: 'GET_CONFIG' });
-    const l = await sendMessage<DebugLogs>({ type: 'GET_DEBUG_LOGS' });
+    const cfg = await sendMessage({ type: 'GET_CONFIG' });
+    const l = await sendMessage({ type: 'GET_DEBUG_LOGS' });
     setConfig(cfg);
     setLogs(l);
   }
@@ -35,11 +35,10 @@ function Options() {
     if (!config) return;
 
     try {
-      const saved = await sendMessage<{ success: boolean; error?: string }>({
+      await sendMessage({
         type: 'SET_CONFIG',
         payload: { config },
       });
-      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       setStatus(t('configSaved'));
       await load();
     } catch (err) {
@@ -65,9 +64,7 @@ function Options() {
     if (!config) return;
     setStatus(t('requestingBackend'));
     try {
-      const result = await sendMessage<
-        { success: true; data: unknown } | { success: false; error: string }
-      >({ type: 'TEST_CONFIG', payload: { config } });
+      const result = await sendMessage({ type: 'TEST_CONFIG', payload: { config } });
       if (result.success) {
         const preview = JSON.stringify(result.data).slice(0, 240);
         setStatus(t('connectionSuccess', preview));
@@ -89,11 +86,10 @@ function Options() {
 
     try {
       const merged = mergeImportedConfig(config, parseImportedConfigText(raw));
-      const saved = await sendMessage<{ success: boolean; error?: string }>({
+      await sendMessage({
         type: 'SET_CONFIG',
         payload: { config: merged },
       });
-      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       setStatus(t('importSaved'));
       setImportText('');
       setShowImport(false);
@@ -110,11 +106,10 @@ function Options() {
       debug: { ...config.debug, enabled: !config.debug.enabled },
     };
     try {
-      const saved = await sendMessage<{ success: boolean; error?: string }>({
+      await sendMessage({
         type: 'SET_CONFIG',
         payload: { config: nextConfig },
       });
-      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       await load();
       setStatus(t(nextConfig.debug.enabled ? 'debugEnabled' : 'debugDisabled'));
     } catch (err) {
@@ -123,21 +118,29 @@ function Options() {
   }
 
   async function clearLogs() {
-    await sendMessage({ type: 'CLEAR_DEBUG_LOGS' });
-    await load();
-    setStatus(t('logsCleared'));
+    try {
+      await sendMessage({ type: 'CLEAR_DEBUG_LOGS' });
+      await load();
+      setStatus(t('logsCleared'));
+    } catch (err) {
+      setStatus(String(err));
+    }
   }
 
   async function exportLogs() {
     if (!logs) return;
-    const text = await sendMessage<string>({ type: 'EXPORT_DEBUG_LOGS' });
-    const blob = new Blob([text], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `scheer-debug-logs-${new Date().toISOString()}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const text = await sendMessage({ type: 'EXPORT_DEBUG_LOGS' });
+      const blob = new Blob([text], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `scheer-debug-logs-${new Date().toISOString()}.log`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setStatus(String(err));
+    }
   }
 
   function openExtensionManagement() {
@@ -146,7 +149,11 @@ function Options() {
   }
 
   if (!config) {
-    return <div className="options-loading">{t('loading')}</div>;
+    return (
+      <div className="options-loading" role="status">
+        {status || t('loading')}
+      </div>
+    );
   }
 
   return (

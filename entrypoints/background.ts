@@ -1,12 +1,7 @@
 import { defineBackground } from 'wxt/sandbox';
 import { storage } from 'wxt/storage';
 import { DEFAULT_DEBUG_LOGS, DEFAULT_CONFIG } from '../src/shared/schema';
-import type {
-  CreateProductPayload,
-  HistoryItem,
-  TokenStatus,
-  ServerConfig,
-} from '../src/shared/schema';
+import type { HistoryItem, TokenStatus, ServerConfig } from '../src/shared/schema';
 import {
   getConfig,
   setConfig,
@@ -19,7 +14,9 @@ import {
   getConfigRevision,
 } from '../src/shared/storage';
 import { createLogger } from '../src/shared/logger';
-import { onMessage } from '../src/shared/messaging';
+import { onMessage, sendTabMessage } from '../src/shared/messaging';
+import type { MessageRequest, MessageType, MessageResponses } from '../src/shared/messaging';
+import { validateConfig } from '../src/shared/config';
 import { getPageStatus } from '../src/shared/platform';
 import type { PageStatus } from '../src/shared/platform';
 import { submitCreateProduct, testBackendConnection } from '../src/shared/api';
@@ -51,83 +48,60 @@ export default defineBackground(() => {
   log.debug('Service Worker 已启动');
 
   // 消息中转
-  onMessage(async (message, sender, sendResponse) => {
-    if (typeof message !== 'object' || !message.type) return;
-
-    if (
-      (message.type === 'SET_CONFIG' || message.type === 'TEST_CONFIG') &&
-      (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('')))
-    ) {
-      sendResponse({ success: false, error: '仅扩展内部设置与确认页可提交配置' });
-      return;
-    }
-
-    switch (message.type) {
-      case 'GET_PAGE_STATUS': {
+  onMessage(
+    {
+      GET_PAGE_STATUS: async () => {
         try {
           const result = await getActivePageStatus();
           if (!result) {
-            sendResponse({
+            return {
               url: '',
               platform: null,
               canExtract: false,
               reason: t('activeTabFailed'),
-            });
-            break;
+            };
           }
           const { source } = result;
           log.debug(`GET_PAGE_STATUS (from ${source})`, result.status);
-          sendResponse(result.status);
+          return result.status;
         } catch (err) {
           log.error('GET_PAGE_STATUS 失败', { error: (err as Error).message });
-          sendResponse({
+          return {
             url: '',
             platform: null,
             canExtract: false,
             reason: t('activeTabFailed'),
-          });
+          };
         }
-        break;
-      }
-
-      case 'GET_CONFIG': {
+      },
+      GET_CONFIG: async () => {
         const config = await getConfig();
-        sendResponse(config);
-        break;
-      }
-
-      case 'SET_CONFIG': {
+        return config;
+      },
+      SET_CONFIG: async (message) => {
         try {
           const config = await setConfig(message.payload.config);
           const logs = await getDebugLogs();
           Object.assign(logs, config.debug);
           await storage.setItem('local:debug_logs', logs);
-          sendResponse({ success: true });
+          return { success: true };
         } catch (err) {
-          sendResponse({ success: false, error: err instanceof Error ? err.message : String(err) });
+          return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
-        break;
-      }
-
-      case 'GET_DEBUG_LOGS': {
+      },
+      GET_DEBUG_LOGS: async () => {
         const logs = await getDebugLogs();
-        sendResponse(logs);
-        break;
-      }
-
-      case 'CLEAR_DEBUG_LOGS': {
+        return logs;
+      },
+      CLEAR_DEBUG_LOGS: async () => {
         await clearDebugLogs();
-        sendResponse({ success: true });
-        break;
-      }
-
-      case 'EXPORT_DEBUG_LOGS': {
+        return { success: true };
+      },
+      EXPORT_DEBUG_LOGS: async () => {
         const logs = await getDebugLogs();
-        sendResponse(exportDebugLogs(logs));
-        break;
-      }
-
-      case 'CREATE_PRODUCT': {
+        return exportDebugLogs(logs);
+      },
+      CREATE_PRODUCT: async () => {
         let active: Awaited<ReturnType<typeof getActivePageStatus>> = null;
         try {
           active = await getActivePageStatus();
@@ -143,9 +117,7 @@ export default defineBackground(() => {
           }
 
           log.info('请求内容脚本采集商品', { url: pageStatus.url, platform: pageStatus.platform });
-          const extractResponse = await sendToContentScript<
-            { success: true; payload: CreateProductPayload } | { success: false; error: string }
-          >(tab.id, {
+          const extractResponse = await sendToContentScript(tab.id, {
             type: 'EXTRACT_PRODUCT',
             payload: { platform: pageStatus.platform },
           });
@@ -181,7 +153,7 @@ export default defineBackground(() => {
           }
 
           log.info('创建商品成功', { product_id: result.product_id });
-          sendResponse({ success: true, data: result, ...(warning ? { warning } : {}) });
+          return { success: true, data: result, ...(warning ? { warning } : {}) };
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
           log.error('CREATE_PRODUCT 失败', { error });
@@ -199,16 +171,12 @@ export default defineBackground(() => {
             // history 记录失败不影响主流程反馈
           }
 
-          sendResponse({ success: false, error });
+          return { success: false, error };
         }
-        break;
-      }
-
-      case 'TEST_CONFIG': {
+      },
+      TEST_CONFIG: async (message) => {
         try {
-          const { config } = (
-            message as { payload: { config: import('../src/shared/schema').Config } }
-          ).payload;
+          const config = validateConfig(message.payload.config);
 
           if (!config.server.secret) {
             throw new Error('后端密钥未配置');
@@ -216,21 +184,17 @@ export default defineBackground(() => {
           const revision = getConfigRevision();
           const data = await testBackendConnection(config.server);
           await saveTokenStatus(data, config.server, revision);
-          sendResponse({ success: true, data });
+          return { success: true, data };
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
           log.error('TEST_CONFIG 失败', { error });
-          sendResponse({ success: false, error });
+          return { success: false, error };
         }
-        break;
-      }
-
-      case 'GET_TOKEN_STATUS': {
-        sendResponse(await getTokenStatus());
-        break;
-      }
-
-      case 'REFRESH_TOKEN_STATUS': {
+      },
+      GET_TOKEN_STATUS: async () => {
+        return await getTokenStatus();
+      },
+      REFRESH_TOKEN_STATUS: async () => {
         try {
           const config = await getConfig();
           if (!config.server.secret) {
@@ -240,27 +204,31 @@ export default defineBackground(() => {
           const data = await testBackendConnection(config.server);
           const status = await saveTokenStatus(data, config.server, revision);
           if (!status) throw new Error('配置已变更，请重新查询 Token 状态');
-          sendResponse({ success: true, data: status });
+          return { success: true, data: status };
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
           log.error('REFRESH_TOKEN_STATUS 失败', { error });
-          sendResponse({ success: false, error });
+          return { success: false, error };
         }
-        break;
+      },
+    },
+    (_message, sender) => {
+      if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('仅扩展内部页面可提交此请求');
       }
-
-      default:
-        return;
     }
-  });
+  );
 
-  async function sendToContentScript<T>(tabId: number, message: unknown): Promise<T> {
+  async function sendToContentScript<K extends MessageType>(
+    tabId: number,
+    message: MessageRequest<K>
+  ): Promise<MessageResponses[K]> {
     const CONTENT_SCRIPT_PATH = 'content-scripts/content.js';
     const POLL_INTERVAL_MS = 100;
     const MAX_WAIT_MS = 2000;
 
-    async function trySend(): Promise<T> {
-      return (await chrome.tabs.sendMessage(tabId, message)) as T;
+    async function trySend(): Promise<MessageResponses[K]> {
+      return sendTabMessage(tabId, message);
     }
 
     async function waitForContentScript(): Promise<void> {
@@ -332,7 +300,7 @@ export default defineBackground(() => {
     // 1. 优先让内容脚本做 DOM 指纹探测
     if (tab.id) {
       try {
-        const status = await sendToContentScript<PageStatus>(tab.id, {
+        const status = await sendToContentScript(tab.id, {
           type: 'GET_PAGE_STATUS',
         });
         return { tab, status, source: 'content' };

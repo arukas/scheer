@@ -111,3 +111,5 @@ steps:
 - [`docs/debugging.md`](debugging.md)：手动验证与抓包。
 
 后台创建流程在 `tests/background.test.ts` 使用独立 storage 副本和 Chrome/fetch mock 验证：远端成功加本地 quota 错误仍返回成功及原 ID，Popup 显示历史警告；主请求失败加历史失败保留主错误；切换标签后历史仍归属开始时页面。创建请求不自动重试。
+
+消息契约在 `tests/shared/messaging.test.ts` 验证。`onMessage` 按类型注册 handler，受理前同步检查类型和关键 payload，成功/同步异常/异步拒绝只通过 sendResponse 回复一次。未知或不归属的消息返回 false。`sendMessage`/`sendTabMessage` 的类型由请求推导，统一业务失败会抛错，调用页面必须 catch；原生 runtime 调试调用仍会看到 `{success:false,error}`。类型检查还包含禁止调用方指定响应类型及禁止 handler 返回错误类型的样例。

@@ -49,7 +49,7 @@ function ImportPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void load();
+    void load().catch((err) => setStatus(t('importFailed', String(err))));
   }, []);
 
   async function load() {
@@ -60,7 +60,7 @@ function ImportPage() {
       return;
     }
     setPending(p);
-    const cfg = await sendMessage<Config>({ type: 'GET_CONFIG' });
+    const cfg = await sendMessage({ type: 'GET_CONFIG' });
     setConfig(cfg);
     setState('ready');
   }
@@ -83,11 +83,10 @@ function ImportPage() {
       }
 
       const merged = validateConfig(mergeImportedConfig(config, latest.config));
-      const saved = await sendMessage<{ success: boolean; error?: string }>({
+      await sendMessage({
         type: 'SET_CONFIG',
         payload: { config: merged },
       });
-      if (!saved.success) throw new Error(saved.error || '配置保存失败');
       await clearPendingImport();
       setState('done');
       setTimeout(() => window.close(), 700);
@@ -99,7 +98,11 @@ function ImportPage() {
   }
 
   if (state === 'loading') {
-    return <div className="import-loading">{t('loading')}</div>;
+    return (
+      <div className="import-loading" role="status">
+        {status || t('loading')}
+      </div>
+    );
   }
 
   if (state === 'expired') {

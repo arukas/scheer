@@ -4,12 +4,16 @@ import type { Config } from '@/shared/schema';
 import type { ScheerMessage } from '@/shared/messaging';
 
 const values = vi.hoisted(() => ({}) as Record<string, unknown>);
-const fail = vi.hoisted(() => ({ history: false }));
+const fail = vi.hoisted(() => ({ history: false, configRead: false }));
 vi.mock('wxt/sandbox', () => ({ defineBackground: (main: () => void) => ({ main }) }));
 vi.mock('wxt/storage', () => ({
   storage: {
     defineItem: (key: string, options: { fallback: unknown }) => ({
-      getValue: async () => structuredClone(values[key] ?? options.fallback),
+      getValue: async () => {
+        if (key === 'local:config' && fail.configRead)
+          throw new Error('config storage unavailable');
+        return structuredClone(values[key] ?? options.fallback);
+      },
       setValue: async (value: unknown) => {
         if (key === 'local:history' && fail.history) throw new Error('storage quota exceeded');
         values[key] = structuredClone(value);
@@ -62,6 +66,7 @@ describe('background request boundaries', () => {
   beforeEach(() => {
     Object.keys(values).forEach((key) => delete values[key]);
     fail.history = false;
+    fail.configRead = false;
     values['local:config'] = structuredClone(storedConfig);
     vi.stubGlobal('chrome', {
       runtime: {
@@ -144,6 +149,14 @@ describe('background request boundaries', () => {
       warning: expect.any(String),
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('replies when a config storage read rejects', async () => {
+    fail.configRead = true;
+    expect(await request({ type: 'GET_CONFIG' })).toEqual({
+      success: false,
+      error: 'config storage unavailable',
+    });
   });
 
   it('returns extraction errors without submitting a product', async () => {
