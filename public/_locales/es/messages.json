@@ -146,5 +146,8 @@
   "importExpiredMessage": {
     "message": "No hay ninguna importación pendiente o la solicitud ha caducado. Vuelve al sitio web e inténtalo de nuevo."
   },
-  "finalRequestTargets": { "message": "Destinos finales de las solicitudes" }
+  "finalRequestTargets": { "message": "Destinos finales de las solicitudes" },
+  "historySaveWarning": {
+    "message": "Producto creado, pero no se pudo guardar el historial local. No lo envíes de nuevo."
+  }
 }

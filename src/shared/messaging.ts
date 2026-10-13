@@ -98,7 +98,7 @@ export type ScheerMessage =
   | RefreshTokenStatusMessage;
 
 export type CreateProductResponse =
-  | { success: true; data: CreateProductSuccessResponse }
+  | { success: true; data: CreateProductSuccessResponse; warning?: string }
   | { success: false; error: string };
 
 export type RefreshTokenStatusResponse =

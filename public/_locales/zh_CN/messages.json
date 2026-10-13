@@ -136,5 +136,6 @@
   "importExpiredMessage": {
     "message": "没有待导入的配置，或请求已过期。请回到原网站重新发起。"
   },
-  "finalRequestTargets": { "message": "最终请求目标" }
+  "finalRequestTargets": { "message": "最终请求目标" },
+  "historySaveWarning": { "message": "商品已创建，但本地历史未保存。请勿重复提交。" }
 }

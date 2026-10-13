@@ -125,8 +125,9 @@ export default defineBackground(() => {
       }
 
       case 'CREATE_PRODUCT': {
+        let active: Awaited<ReturnType<typeof getActivePageStatus>> = null;
         try {
-          const active = await getActivePageStatus();
+          active = await getActivePageStatus();
           if (!active) {
             throw new Error('没有活跃标签页');
           }
@@ -161,23 +162,28 @@ export default defineBackground(() => {
           });
           const result = await submitCreateProduct(payload, config.server);
 
-          await recordHistory({
-            status: 'success',
-            source_url: payload.source_url,
-            platform: payload.platform,
-            product_id: result.product_id,
-            log_id: result.log_id,
-            user: result.user,
-          });
+          let warning: string | undefined;
+          try {
+            await recordHistory({
+              status: 'success',
+              source_url: pageStatus.url,
+              platform: pageStatus.platform,
+              product_id: result.product_id,
+              log_id: result.log_id,
+              user: result.user,
+            });
+          } catch (err) {
+            warning = t('historySaveWarning');
+            log.warn('商品已创建，本地历史保存失败', { error: String(err) });
+          }
 
           log.info('创建商品成功', { product_id: result.product_id });
-          sendResponse({ success: true, data: result });
+          sendResponse({ success: true, data: result, ...(warning ? { warning } : {}) });
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
           log.error('CREATE_PRODUCT 失败', { error });
 
           try {
-            const active = await getActivePageStatus();
             if (active?.status.platform) {
               await recordHistory({
                 status: 'failed',

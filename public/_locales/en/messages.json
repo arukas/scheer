@@ -146,5 +146,8 @@
   "importExpiredMessage": {
     "message": "There is no pending import, or the request has expired. Go back to the website and try again."
   },
-  "finalRequestTargets": { "message": "Final request targets" }
+  "finalRequestTargets": { "message": "Final request targets" },
+  "historySaveWarning": {
+    "message": "Product created, but local history could not be saved. Do not submit again."
+  }
 }

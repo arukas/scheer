@@ -240,6 +240,7 @@ function Popup() {
             {submitResult.success ? (
               <>
                 <p>{t('createSuccess')}</p>
+                {submitResult.warning && <p role="status">{submitResult.warning}</p>}
                 <p className="popup-result-detail">
                   {t('productId', String(submitResult.data.product_id))}
                 </p>

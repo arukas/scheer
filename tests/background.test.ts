@@ -3,12 +3,14 @@ import { DEFAULT_CONFIG } from '@/shared/schema';
 import type { ScheerMessage } from '@/shared/messaging';
 
 const values = vi.hoisted(() => ({}) as Record<string, unknown>);
+const fail = vi.hoisted(() => ({ history: false }));
 vi.mock('wxt/sandbox', () => ({ defineBackground: (main: () => void) => ({ main }) }));
 vi.mock('wxt/storage', () => ({
   storage: {
     defineItem: (key: string, options: { fallback: unknown }) => ({
       getValue: async () => structuredClone(values[key] ?? options.fallback),
       setValue: async (value: unknown) => {
+        if (key === 'local:history' && fail.history) throw new Error('storage quota exceeded');
         values[key] = structuredClone(value);
       },
       removeValue: async () => {
@@ -58,6 +60,7 @@ function request(
 describe('background request boundaries', () => {
   beforeEach(() => {
     Object.keys(values).forEach((key) => delete values[key]);
+    fail.history = false;
     values['local:config'] = structuredClone(storedConfig);
     vi.stubGlobal('chrome', {
       runtime: {
@@ -130,6 +133,53 @@ describe('background request boundaries', () => {
       ).toMatchObject({ success: false });
       expect(fetch).not.toHaveBeenCalled();
       expect(values['local:config']).toEqual(storedConfig);
+    }
+  );
+  it('preserves server success and IDs when local history fails', async () => {
+    fail.history = true;
+    expect(await request({ type: 'CREATE_PRODUCT' })).toMatchObject({
+      success: true,
+      data: { product_id: 'product-1', log_id: 'log-1' },
+      warning: expect.any(String),
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the primary error when failure history also fails', async () => {
+    fail.history = true;
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('primary request failed'));
+    expect(await request({ type: 'CREATE_PRODUCT' })).toEqual({
+      success: false,
+      error: 'primary request failed',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 500])(
+    'keeps the starting page for history after tab switching (%s)',
+    async (status) => {
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        vi.mocked(chrome.tabs.query).mockResolvedValue([
+          { id: 2, url: 'https://other.example/products/next' } as chrome.tabs.Tab,
+        ]);
+        vi.mocked(chrome.tabs.sendMessage).mockResolvedValue({
+          ...pageStatus,
+          url: 'https://other.example/products/next',
+        });
+        return new Response(
+          JSON.stringify({ product_id: 'product-1', log_id: 'log-1', message: 'failed' }),
+          { status }
+        );
+      });
+      await request({ type: 'CREATE_PRODUCT' });
+      expect(values['local:history']).toMatchObject([
+        {
+          source_url: pageStatus.url,
+          platform: 'shopify',
+          status: status === 200 ? 'success' : 'failed',
+        },
+      ]);
+      expect(chrome.tabs.query).toHaveBeenCalledTimes(1);
     }
   );
 });

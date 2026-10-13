@@ -109,3 +109,5 @@ steps:
 - [`docs/design.md`](design.md)：字段映射与 schema 定义。
 - [`docs/contributing.md`](contributing.md)：新增平台抓取器流程。
 - [`docs/debugging.md`](debugging.md)：手动验证与抓包。
+
+后台创建流程在 `tests/background.test.ts` 使用独立 storage 副本和 Chrome/fetch mock 验证：远端成功加本地 quota 错误仍返回成功及原 ID，Popup 显示历史警告；主请求失败加历史失败保留主错误；切换标签后历史仍归属开始时页面。创建请求不自动重试。
