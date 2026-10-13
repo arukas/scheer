@@ -2,17 +2,20 @@
  * 外部配置导入协议（Scheer Extension Import Protocol v1）
  *
  * 任意 HTTP/HTTPS 网站可通过 Web Accessible 的 bridge.html 发起配置导入请求：
- * - bridge 校验请求后把待导入配置写入 chrome.storage.session（带 TTL）
+ * - bridge 校验父窗口与请求后，由后台串行受理并写入 session（带 TTL）
  * - 扩展弹出 import.html 确认页，用户确认后才写入正式配置（local:config）
  *
  * 安全边界：外部页面只能"提出导入请求"，不能读取或直接修改正式配置。
- * 本文件只放协议常量与纯函数，chrome API 调用在 bridge/import 入口中。
+ * 本文件只放协议常量、类型与纯函数，状态和窗口操作由后台所有。
  */
 
-import { storage } from 'wxt/storage';
-import { sendMessage } from './messaging';
-import { ConfigError, isPlainObject, sanitizeImportedConfig as sanitizeConfig } from './config';
-import type { ImportedConfig } from './schema';
+import {
+  ConfigError,
+  isPlainObject,
+  sanitizeImportedConfig as sanitizeConfig,
+  serverConfigKey,
+} from './config';
+import type { Config, ImportedConfig } from './schema';
 
 // ============================================================================
 // 协议常量
@@ -49,6 +52,8 @@ export interface ConfigImportRequest {
 
 /** 写入 chrome.storage.session 的待确认导入请求 */
 export interface PendingImport {
+  /** 扩展生成，独立于网页 requestId；用于绑定确认页与后台状态。 */
+  generation: string;
   requestId: string;
   sourceOrigin: string;
   receivedAt: number;
@@ -56,6 +61,33 @@ export interface PendingImport {
   /** 确认窗口 id，用于判断旧 pending 的窗口是否仍存活 */
   windowId?: number;
   config: ImportedConfig;
+}
+
+export interface ImportPreview {
+  pending: PendingImport;
+  current: Config;
+  merged: Config;
+  fingerprint: string;
+}
+
+/** 只比较已展示的导入字段与前后请求配置；无关设置变更无需再次确认。 */
+export async function importPreviewFingerprint(
+  current: Config,
+  merged: Config,
+  imported: ImportedConfig
+): Promise<string> {
+  const shown = flattenImportedConfig(imported).map(({ path }) => [
+    path,
+    getConfigValueByPath(current, path),
+    getConfigValueByPath(merged, path),
+  ]);
+  const value = JSON.stringify([
+    serverConfigKey(current.server),
+    serverConfigKey(merged.server),
+    shown,
+  ]);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export type ImportErrorCode =
@@ -134,19 +166,6 @@ export function validateImportRequest(
   return input as unknown as ConfigImportRequest;
 }
 
-/**
- * 是否应拒绝新的导入请求（BUSY）。
- * 仅当旧 pending 未过期且其确认窗口仍存活时拒绝；
- * 窗口已被用户直接关闭的 pending 允许被覆盖，避免 TTL 内无法再发起导入。
- */
-export function shouldBlockImport(
-  pending: PendingImport | null | undefined,
-  now: number,
-  windowAlive: boolean
-): boolean {
-  return !!pending && pending.expiresAt > now && windowAlive;
-}
-
 // ============================================================================
 // 确认页展示辅助
 // ============================================================================
@@ -194,25 +213,4 @@ export function maskSecret(value: string): string {
   if (!value) return '';
   if (value.length <= 8) return '••••••••';
   return `${value.slice(0, 4)}••••••••${value.slice(-4)}`;
-}
-
-// ============================================================================
-// pending 存储（chrome.storage.session）
-// ============================================================================
-
-const pendingImportItem = storage.defineItem<PendingImport | null>(
-  'session:pendingExternalConfigImport',
-  { fallback: null }
-);
-
-export async function getPendingImport(): Promise<PendingImport | null> {
-  return pendingImportItem.getValue();
-}
-
-export async function setPendingImport(pending: PendingImport): Promise<void> {
-  await sendMessage({ type: 'SET_PENDING_IMPORT', payload: { pending } });
-}
-
-export async function clearPendingImport(): Promise<void> {
-  await sendMessage({ type: 'CLEAR_PENDING_IMPORT' });
 }

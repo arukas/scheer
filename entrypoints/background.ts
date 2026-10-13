@@ -4,6 +4,7 @@ import type { HistoryItem, TokenStatus, ServerConfig } from '../src/shared/schem
 import {
   getConfig,
   setConfig,
+  writeConfig,
   getDebugLogs,
   clearDebugLogs,
   exportDebugLogs,
@@ -17,14 +18,23 @@ import {
 import { createLogger, setLogWriter, sanitizePayload } from '../src/shared/logger';
 import { onMessage, sendTabMessage } from '../src/shared/messaging';
 import type { MessageRequest, MessageType, MessageResponses } from '../src/shared/messaging';
-import { isPlainObject, validateConfig } from '../src/shared/config';
+import { mergeImportedConfig, validateConfig } from '../src/shared/config';
 import { getPageStatus } from '../src/shared/platform';
 import type { PageStatus } from '../src/shared/platform';
 import { submitCreateProduct, testBackendConnection } from '../src/shared/api';
 import { extractTokenExpiresAt } from '../src/shared/token-status';
 import { t } from '../src/shared/i18n';
-import { sanitizeImportedConfig, isHttpOrigin } from '../src/shared/integration';
-import type { PendingImport } from '../src/shared/integration';
+import {
+  sanitizeImportedConfig,
+  isHttpOrigin,
+  validateImportRequest,
+  ImportError,
+  PENDING_IMPORT_TTL_MS,
+  IMPORT_PAGE_PATH,
+  BRIDGE_PAGE_PATH,
+  importPreviewFingerprint,
+} from '../src/shared/integration';
+import type { PendingImport, ImportPreview } from '../src/shared/integration';
 
 export default defineBackground(() => {
   const log = createLogger('background/main');
@@ -34,6 +44,48 @@ export default defineBackground(() => {
     'session:pendingExternalConfigImport',
     { fallback: null }
   );
+  let acceptingImport = false;
+
+  // 关闭事件与状态写入共享顺序，只清除对应窗口的请求。
+  chrome.windows.onRemoved.addListener((windowId) => {
+    void queueStateWrite(async () => {
+      const pending = await pendingItem.getValue();
+      if (pending?.windowId === windowId) await pendingItem.removeValue();
+    }).catch((err) => log.warn('导入窗口清理失败', { error: String(err) }));
+  });
+
+  async function readPending(): Promise<PendingImport | null> {
+    const pending = await pendingItem.getValue();
+    if (pending && pending.expiresAt <= Date.now()) {
+      await pendingItem.removeValue();
+      if (pending.windowId !== undefined)
+        await chrome.windows.remove(pending.windowId).catch(() => {});
+      return null;
+    }
+    return pending;
+  }
+
+  async function matchingPending(
+    generation: string,
+    sender: chrome.runtime.MessageSender
+  ): Promise<PendingImport | null> {
+    // 先核对身份，旧页面的过期读取不能清除后来请求。
+    const pending = await pendingItem.getValue();
+    if (!pending || pending.generation !== generation) return null;
+    if (sender.tab?.windowId !== pending.windowId) throw new Error('导入窗口身份不符');
+    return readPending();
+  }
+
+  async function preview(pending: PendingImport): Promise<ImportPreview> {
+    const current = await getConfig();
+    const merged = validateConfig(mergeImportedConfig(current, pending.config));
+    return {
+      pending,
+      current,
+      merged,
+      fingerprint: await importPreviewFingerprint(current, merged, pending.config),
+    };
+  }
 
   log.debug('Service Worker 已启动');
 
@@ -81,32 +133,95 @@ export default defineBackground(() => {
         await appendDebugLog({ ...entry, payload: sanitizePayload(entry.payload) });
         return { success: true };
       },
-      SET_PENDING_IMPORT: async (message, sender) => {
-        if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('bridge.html'))
-          throw new Error('只有 bridge 可申请导入');
-        const pending = message.payload.pending;
-        if (
-          !isPlainObject(pending) ||
-          typeof pending.requestId !== 'string' ||
-          !pending.requestId ||
-          typeof pending.sourceOrigin !== 'string' ||
-          !isHttpOrigin(pending.sourceOrigin) ||
-          !Number.isFinite(pending.receivedAt) ||
-          !Number.isFinite(pending.expiresAt) ||
-          pending.expiresAt <= pending.receivedAt ||
-          (pending.windowId !== undefined && !Number.isInteger(pending.windowId))
-        )
-          throw new Error('无效 pending');
-        const config = sanitizeImportedConfig(pending.config);
-        await queueStateWrite(() => pendingItem.setValue({ ...pending, config }));
-        return { success: true };
+      REQUEST_CONFIG_IMPORT: async (message) => {
+        if (acceptingImport) throw new ImportError('IMPORT_BUSY');
+        acceptingImport = true;
+        try {
+          return await queueStateWrite(async () => {
+            const { sourceOrigin } = message.payload;
+            if (!isHttpOrigin(sourceOrigin) || new URL(sourceOrigin).origin !== sourceOrigin)
+              throw new ImportError('INVALID_MESSAGE', 'invalid source origin');
+            const request = validateImportRequest(message.payload.request);
+            const config = sanitizeImportedConfig(request.config);
+            validateConfig(mergeImportedConfig(await getConfig(), config));
+            const existing = await readPending();
+            if (existing) {
+              let alive = true;
+              if (existing.windowId !== undefined) {
+                try {
+                  await chrome.windows.get(existing.windowId);
+                } catch {
+                  alive = false;
+                }
+              }
+              if (alive) throw new ImportError('IMPORT_BUSY');
+              await pendingItem.removeValue();
+            }
+            const receivedAt = Date.now();
+            const pending: PendingImport = {
+              generation: crypto.randomUUID(),
+              requestId: request.requestId,
+              sourceOrigin,
+              receivedAt,
+              expiresAt: receivedAt + PENDING_IMPORT_TTL_MS,
+              config,
+            };
+            await pendingItem.setValue(pending);
+            let windowId: number | undefined;
+            try {
+              const win = await chrome.windows.create({
+                url: chrome.runtime.getURL(`${IMPORT_PAGE_PATH}?generation=${pending.generation}`),
+                type: 'popup',
+                width: 520,
+                height: 680,
+                focused: true,
+              });
+              windowId = win?.id;
+              if (windowId === undefined) throw new Error('确认窗口未创建');
+              await pendingItem.setValue({ ...pending, windowId });
+            } catch (err) {
+              if (windowId !== undefined) await chrome.windows.remove(windowId).catch(() => {});
+              try {
+                if ((await pendingItem.getValue())?.generation === pending.generation)
+                  await pendingItem.removeValue();
+              } catch (cleanupError) {
+                void log.warn('导入回滚失败', { error: String(cleanupError) });
+              }
+              throw err;
+            }
+            return { success: true as const };
+          });
+        } finally {
+          acceptingImport = false;
+        }
       },
-      CLEAR_PENDING_IMPORT: async (_message, sender) => {
-        if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('import.html'))
-          throw new Error('只有确认页可结束导入');
-        await queueStateWrite(() => pendingItem.removeValue());
-        return { success: true };
-      },
+      GET_IMPORT_PREVIEW: (message, sender) =>
+        queueStateWrite(async () => {
+          const pending = await matchingPending(message.payload.generation, sender);
+          return pending ? preview(pending) : null;
+        }),
+      CONFIRM_CONFIG_IMPORT: (message, sender) =>
+        queueStateWrite(async () => {
+          const pending = await matchingPending(message.payload.generation, sender);
+          if (!pending) throw new ImportError('REQUEST_EXPIRED', '导入请求已失效');
+          const latest = await preview(pending);
+          if (pending.expiresAt <= Date.now()) {
+            await readPending();
+            throw new ImportError('REQUEST_EXPIRED', '导入请求已失效');
+          }
+          if (latest.fingerprint !== message.payload.fingerprint)
+            return { status: 'preview_changed', preview: latest };
+          await writeConfig(latest.merged);
+          await pendingItem.removeValue();
+          return { status: 'saved' };
+        }),
+      CANCEL_CONFIG_IMPORT: (message, sender) =>
+        queueStateWrite(async () => {
+          const pending = await matchingPending(message.payload.generation, sender);
+          if (!pending) throw new ImportError('REQUEST_EXPIRED', '导入请求已失效');
+          await pendingItem.removeValue();
+          return { success: true };
+        }),
       GET_DEBUG_LOGS: async () => {
         const logs = await getDebugLogs();
         return logs;
@@ -234,6 +349,26 @@ export default defineBackground(() => {
       if (message.type === 'APPEND_DEBUG_LOG' && sender.id === chrome.runtime.id) return;
       if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) {
         throw new Error('仅扩展内部页面可提交此请求');
+      }
+      const url = new URL(sender.url);
+      const page = url.pathname;
+      if (page === `/${BRIDGE_PAGE_PATH}` && message.type !== 'REQUEST_CONFIG_IMPORT')
+        throw new Error('bridge 只能申请导入');
+      if (
+        message.type === 'REQUEST_CONFIG_IMPORT' &&
+        (page !== `/${BRIDGE_PAGE_PATH}` || !Number.isInteger(sender.tab?.id) || !sender.frameId)
+      )
+        throw new Error('只有网页内的 bridge 可申请导入');
+      if (
+        message.type === 'GET_IMPORT_PREVIEW' ||
+        message.type === 'CONFIRM_CONFIG_IMPORT' ||
+        message.type === 'CANCEL_CONFIG_IMPORT'
+      ) {
+        if (
+          page !== `/${IMPORT_PAGE_PATH}` ||
+          url.searchParams.get('generation') !== message.payload.generation
+        )
+          throw new Error('只有对应确认页可处理导入');
       }
     }
   );

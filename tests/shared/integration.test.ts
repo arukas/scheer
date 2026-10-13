@@ -4,18 +4,13 @@ import {
   IMPORT_PROTOCOL_VERSION,
   IMPORT_REQUEST_MAX_AGE_MS,
   ImportError,
-  clearPendingImport,
   flattenImportedConfig,
   getConfigValueByPath,
-  getPendingImport,
   isHttpOrigin,
   maskSecret,
   sanitizeImportedConfig,
-  setPendingImport,
-  shouldBlockImport,
   validateImportRequest,
 } from '@/shared/integration';
-import type { PendingImport } from '@/shared/integration';
 import { clearTokenStatus, getTokenStatus, setTokenStatus } from '@/shared/storage';
 import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
@@ -69,21 +64,6 @@ function expectImportError(fn: () => unknown, code: string) {
 
 describe('integration', () => {
   beforeEach(() => {
-    vi.stubGlobal('chrome', {
-      runtime: {
-        sendMessage: vi.fn(
-          async (message: { type: string; payload?: { pending: PendingImport } }) => {
-            if (message.type === 'SET_PENDING_IMPORT')
-              mockValues['session:pendingExternalConfigImport'] = structuredClone(
-                message.payload!.pending
-              );
-            if (message.type === 'CLEAR_PENDING_IMPORT')
-              delete mockValues['session:pendingExternalConfigImport'];
-            return { success: true };
-          }
-        ),
-      },
-    });
     Object.keys(mockValues).forEach((k) => delete mockValues[k]);
   });
 
@@ -368,27 +348,6 @@ describe('integration', () => {
     });
   });
 
-  describe('shouldBlockImport', () => {
-    const base: PendingImport = {
-      requestId: 'r1',
-      sourceOrigin: 'https://a.com',
-      receivedAt: 0,
-      expiresAt: 1000,
-      config: {},
-    };
-
-    it('blocks only when pending is unexpired and its window is alive', () => {
-      expect(shouldBlockImport(null, 500, false)).toBe(false);
-      expect(shouldBlockImport(undefined, 500, true)).toBe(false);
-      // 已过期
-      expect(shouldBlockImport(base, 1000, true)).toBe(false);
-      // 未过期但窗口已关闭 → 允许覆盖
-      expect(shouldBlockImport(base, 500, false)).toBe(false);
-      // 未过期且窗口存活 → BUSY
-      expect(shouldBlockImport(base, 500, true)).toBe(true);
-    });
-  });
-
   describe('flattenImportedConfig / getConfigValueByPath', () => {
     it('flattens sections in stable order and marks sensitive fields', () => {
       const rows = flattenImportedConfig({
@@ -411,26 +370,6 @@ describe('integration', () => {
       expect(getConfigValueByPath(DEFAULT_CONFIG, 'debug.level')).toBe('info');
       expect(getConfigValueByPath(DEFAULT_CONFIG, 'server.nope')).toBeUndefined();
       expect(getConfigValueByPath(DEFAULT_CONFIG, 'nope.nope')).toBeUndefined();
-    });
-  });
-
-  describe('pending import session storage', () => {
-    it('set / get / clear roundtrip', async () => {
-      expect(await getPendingImport()).toBeNull();
-
-      const pending: PendingImport = {
-        requestId: 'r1',
-        sourceOrigin: 'https://a.com',
-        receivedAt: 1,
-        expiresAt: 2,
-        windowId: 42,
-        config: { server: { secret: 'sk-1' } },
-      };
-      await setPendingImport(pending);
-      expect(await getPendingImport()).toEqual(pending);
-
-      await clearPendingImport();
-      expect(await getPendingImport()).toBeNull();
     });
   });
 

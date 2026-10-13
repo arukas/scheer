@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '@/shared/schema';
 import type { Config } from '@/shared/schema';
 import type { ScheerMessage } from '@/shared/messaging';
+import { webcrypto } from 'node:crypto';
 
 const values = vi.hoisted(() => ({}) as Record<string, unknown>);
-const fail = vi.hoisted(() => ({ history: false, configRead: false }));
+const fail = vi.hoisted(() => ({ history: false, configRead: false, pendingWrite: false }));
 vi.mock('wxt/sandbox', () => ({ defineBackground: (main: () => void) => ({ main }) }));
 vi.mock('wxt/storage', () => ({
   storage: {
@@ -15,6 +16,10 @@ vi.mock('wxt/storage', () => ({
         return structuredClone(values[key] ?? options.fallback);
       },
       setValue: async (value: unknown) => {
+        if (key === 'session:pendingExternalConfigImport' && fail.pendingWrite) {
+          fail.pendingWrite = false;
+          throw new Error('session quota');
+        }
         if (key === 'local:history' && fail.history) throw new Error('storage quota exceeded');
         values[key] = structuredClone(value);
       },
@@ -35,7 +40,13 @@ vi.mock('@/shared/logger', async (importOriginal) => ({
 
 import background from '../entrypoints/background';
 
-let listener: Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+let listener: (
+  input: unknown,
+  sender: chrome.runtime.MessageSender,
+  reply: (response: unknown) => void
+) => boolean | void;
+let windowRemoved: (windowId: number) => void;
+const pendingKey = 'session:pendingExternalConfigImport';
 const pageStatus = {
   url: 'https://shop.example/products/test',
   platform: 'shopify',
@@ -56,10 +67,50 @@ const storedConfig = {
 };
 
 function request(
-  message: ScheerMessage,
-  url = 'chrome-extension://test/options.html'
+  message: unknown,
+  url = 'chrome-extension://test/options.html',
+  context: Partial<chrome.runtime.MessageSender> = {}
 ): Promise<unknown> {
-  return new Promise((resolve) => listener(message, { id: 'test', url }, resolve));
+  return new Promise((resolve, reject) => {
+    if (listener(message, { id: 'test', url, ...context }, resolve) === false)
+      reject(new Error('Unhandled request'));
+  });
+}
+
+function propose(
+  config: unknown = { server: { secret: 'imported-secret' } },
+  requestId = 'same-id'
+) {
+  return request(
+    {
+      type: 'REQUEST_CONFIG_IMPORT',
+      payload: {
+        sourceOrigin: 'https://admin.example.test',
+        request: {
+          protocol: 'scheer-config-import',
+          version: 1,
+          type: 'REQUEST_CONFIG_IMPORT',
+          requestId,
+          timestamp: Date.now(),
+          config,
+        },
+      },
+    },
+    'chrome-extension://test/bridge.html',
+    { frameId: 1, tab: { id: 1 } as chrome.tabs.Tab }
+  );
+}
+
+function importAction(type: string, generation: string, extra = {}, windowId = 42) {
+  return request(
+    { type, payload: { generation, ...extra } },
+    `chrome-extension://test/import.html?generation=${generation}`,
+    { tab: { windowId } as chrome.tabs.Tab }
+  );
+}
+
+function generation() {
+  return (values[pendingKey] as { generation: string }).generation;
 }
 
 describe('background request boundaries', () => {
@@ -67,6 +118,8 @@ describe('background request boundaries', () => {
     Object.keys(values).forEach((key) => delete values[key]);
     fail.history = false;
     fail.configRead = false;
+    fail.pendingWrite = false;
+    vi.stubGlobal('crypto', webcrypto);
     values['local:config'] = structuredClone(storedConfig);
     vi.stubGlobal('chrome', {
       runtime: {
@@ -95,6 +148,16 @@ describe('background request boundaries', () => {
           return { ok: true };
         }),
       },
+      windows: {
+        create: vi.fn(async () => ({ id: 42 })),
+        get: vi.fn(async (id: number) => ({ id })),
+        remove: vi.fn(async () => {}),
+        onRemoved: {
+          addListener: (callback: typeof windowRemoved) => {
+            windowRemoved = callback;
+          },
+        },
+      },
     });
     vi.stubGlobal(
       'fetch',
@@ -111,6 +174,168 @@ describe('background request boundaries', () => {
       )
     );
     background.main();
+  });
+
+  it('serializes concurrent imports and stores pending before opening the sole window', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(chrome.windows.create).mockImplementationOnce(async (options) => {
+      expect(values[pendingKey]).toMatchObject({ requestId: 'A', generation: expect.any(String) });
+      expect(options?.url).toBe(`chrome-extension://test/import.html?generation=${generation()}`);
+      await gate;
+      return { id: 42 } as chrome.windows.Window;
+    });
+    const a = propose(undefined, 'A');
+    await vi.waitFor(() => expect(chrome.windows.create).toHaveBeenCalledTimes(1));
+    const b = propose(undefined, 'B');
+    expect(await b).toMatchObject({ success: false, code: 'IMPORT_BUSY' });
+    release();
+    expect(await a).toEqual({ success: true });
+    expect(chrome.windows.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back an opening failure and accepts the next request', async () => {
+    vi.mocked(chrome.windows.create).mockRejectedValueOnce(new Error('window failed'));
+    expect(await propose()).toMatchObject({ success: false, error: 'window failed' });
+    expect(values[pendingKey]).toBeUndefined();
+    expect(await propose()).toEqual({ success: true });
+  });
+
+  it('opens no window if initial pending storage fails', async () => {
+    fail.pendingWrite = true;
+    expect(await propose()).toMatchObject({ success: false, error: 'session quota' });
+    expect(chrome.windows.create).not.toHaveBeenCalled();
+  });
+
+  it('closes only its window if the window-id update fails', async () => {
+    vi.mocked(chrome.windows.create).mockImplementationOnce(async () => {
+      fail.pendingWrite = true;
+      return { id: 42 } as chrome.windows.Window;
+    });
+    expect(await propose()).toMatchObject({ success: false, error: 'session quota' });
+    expect(chrome.windows.remove).toHaveBeenCalledWith(42);
+    expect(values[pendingKey]).toBeUndefined();
+  });
+
+  it('binds cancellation and confirmation to extension generations, even with repeated requestId', async () => {
+    await propose();
+    const old = generation();
+    expect(await importAction('CANCEL_CONFIG_IMPORT', old)).toEqual({ success: true });
+    await propose();
+    const latest = generation();
+    expect(latest).not.toBe(old);
+    expect(await importAction('CANCEL_CONFIG_IMPORT', old)).toMatchObject({ success: false });
+    expect(
+      await importAction('CONFIRM_CONFIG_IMPORT', old, { fingerprint: '0'.repeat(64) })
+    ).toMatchObject({ success: false });
+    expect(generation()).toBe(latest);
+    expect(values['local:config']).toEqual(storedConfig);
+  });
+
+  it('rejects a confirmation page in another window', async () => {
+    await propose();
+    expect(await importAction('GET_IMPORT_PREVIEW', generation(), {}, 43)).toMatchObject({
+      success: false,
+    });
+    expect(values[pendingKey]).toBeDefined();
+  });
+
+  it('preserves unrelated settings saved after the preview', async () => {
+    await propose();
+    const gen = generation();
+    const preview = (await importAction('GET_IMPORT_PREVIEW', gen)) as { fingerprint: string };
+    await request({
+      type: 'SET_CONFIG',
+      payload: { config: { ...storedConfig, debug: { ...storedConfig.debug, maxEntries: 777 } } },
+    });
+    expect(
+      await importAction('CONFIRM_CONFIG_IMPORT', gen, { fingerprint: preview.fingerprint })
+    ).toEqual({ status: 'saved' });
+    expect(values['local:config']).toMatchObject({
+      server: { secret: 'imported-secret' },
+      debug: { maxEntries: 777 },
+    });
+    expect(values[pendingKey]).toBeUndefined();
+  });
+
+  it('refreshes a changed sensitive preview and requires another confirmation', async () => {
+    await propose();
+    const gen = generation();
+    const preview = (await importAction('GET_IMPORT_PREVIEW', gen)) as { fingerprint: string };
+    await request({
+      type: 'SET_CONFIG',
+      payload: {
+        config: {
+          ...storedConfig,
+          server: { ...storedConfig.server, base: 'https://latest.example.test' },
+        },
+      },
+    });
+    const changed = (await importAction('CONFIRM_CONFIG_IMPORT', gen, {
+      fingerprint: preview.fingerprint,
+    })) as { status: string; preview: { fingerprint: string } };
+    expect(changed.status).toBe('preview_changed');
+    expect(values['local:config']).toMatchObject({ server: { secret: 'placeholder-secret' } });
+    expect(
+      await importAction('CONFIRM_CONFIG_IMPORT', gen, { fingerprint: changed.preview.fingerprint })
+    ).toEqual({ status: 'saved' });
+    expect(values['local:config']).toMatchObject({
+      server: { base: 'https://latest.example.test', secret: 'imported-secret' },
+    });
+  });
+
+  it('expires matching pending and does not let an old expired page clear the next request', async () => {
+    await propose();
+    const old = generation();
+    (values[pendingKey] as { expiresAt: number }).expiresAt = Date.now() - 1;
+    expect(await importAction('GET_IMPORT_PREVIEW', old)).toBeNull();
+    expect(values[pendingKey]).toBeUndefined();
+    await propose();
+    expect(await importAction('GET_IMPORT_PREVIEW', old)).toBeNull();
+    expect(values[pendingKey]).toBeDefined();
+  });
+
+  it('cleans up closed windows without clearing a later request', async () => {
+    await propose();
+    windowRemoved(42);
+    await vi.waitFor(() => expect(values[pendingKey]).toBeUndefined());
+    vi.mocked(chrome.windows.create).mockImplementationOnce(
+      async () => ({ id: 43 }) as chrome.windows.Window
+    );
+    await propose();
+    windowRemoved(42);
+    await request({ type: 'GET_CONFIG' });
+    expect(values[pendingKey]).toMatchObject({ windowId: 43 });
+  });
+
+  it.each([{}, { server: { base: 'http://public.example.test' } }])(
+    'revalidates bridge config at the background boundary: %j',
+    async (config) => {
+      expect(await propose(config)).toMatchObject({ success: false });
+      expect(chrome.windows.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rejects an imported request-origin change without an explicit secret before opening', async () => {
+    expect(
+      await propose({ server: { current_user_endpoint: 'https://other.example.test/me' } })
+    ).toMatchObject({ success: false });
+    expect(chrome.windows.create).not.toHaveBeenCalled();
+    expect(values['local:config']).toEqual(storedConfig);
+  });
+
+  it('rejects import requests from other extension contexts and private reads from bridge', async () => {
+    expect(
+      await request({
+        type: 'REQUEST_CONFIG_IMPORT',
+        payload: { sourceOrigin: 'https://admin.example.test', request: {} },
+      })
+    ).toMatchObject({ success: false });
+    expect(
+      await request({ type: 'GET_CONFIG' }, 'chrome-extension://test/bridge.html')
+    ).toMatchObject({ success: false });
   });
 
   it.each(['CREATE_PRODUCT', 'TEST_CONFIG', 'REFRESH_TOKEN_STATUS'] as const)(

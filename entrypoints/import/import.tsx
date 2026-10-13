@@ -1,28 +1,24 @@
 /**
  * 外部配置导入确认页（扩展内部页面，不对外暴露）
  *
- * 只从 chrome.storage.session 读取 bridge 写入的 pendingExternalConfigImport，
- * 不从 URL 接收任何数据。用户确认后复用与 options 页相同的
- * mergeImportedConfig + 校验 + SET_CONFIG 链路写入正式配置。
+ * URL 只携带扩展生成的代次，配置预览与确认均由后台核对身份和最新状态。
  */
 
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
-import type { Config } from '../../src/shared/schema';
 import {
-  clearPendingImport,
   flattenImportedConfig,
   getConfigValueByPath,
-  getPendingImport,
   maskSecret,
 } from '../../src/shared/integration';
-import type { PendingImport } from '../../src/shared/integration';
-import { getServerTargets, mergeImportedConfig, validateConfig } from '../../src/shared/config';
+import type { ImportPreview } from '../../src/shared/integration';
+import { getServerTargets } from '../../src/shared/config';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
 
 localizeDocument('importDocumentTitle');
+const generation = new URL(location.href).searchParams.get('generation') ?? '';
 
 type PageState = 'loading' | 'ready' | 'expired' | 'done';
 
@@ -43,8 +39,7 @@ function isSameValue(a: unknown, b: unknown): boolean {
 
 function ImportPage() {
   const [state, setState] = useState<PageState>('loading');
-  const [pending, setPending] = useState<PendingImport | null>(null);
-  const [config, setConfig] = useState<Config | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -53,44 +48,48 @@ function ImportPage() {
   }, []);
 
   async function load() {
-    const p = await getPendingImport();
-    if (!p || p.expiresAt <= Date.now()) {
-      await clearPendingImport();
+    const latest = generation
+      ? await sendMessage({ type: 'GET_IMPORT_PREVIEW', payload: { generation } })
+      : null;
+    if (!latest) {
       setState('expired');
       return;
     }
-    setPending(p);
-    const cfg = await sendMessage({ type: 'GET_CONFIG' });
-    setConfig(cfg);
+    setPreview(latest);
     setState('ready');
   }
 
   async function cancel() {
-    await clearPendingImport();
-    window.close();
+    setBusy(true);
+    try {
+      await sendMessage({ type: 'CANCEL_CONFIG_IMPORT', payload: { generation } });
+      window.close();
+    } catch (err) {
+      setStatus(t('importFailed', String(err)));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirm() {
-    if (!pending || !config) return;
+    if (!preview) return;
     setBusy(true);
     setStatus('');
     try {
-      // 确认时重新读取并校验 pending，防止页面停留期间已过期或被新请求替换
-      const latest = await getPendingImport();
-      if (!latest || latest.expiresAt <= Date.now() || latest.requestId !== pending.requestId) {
-        setState('expired');
+      const result = await sendMessage({
+        type: 'CONFIRM_CONFIG_IMPORT',
+        payload: { generation, fingerprint: preview.fingerprint },
+      });
+      if (result.status === 'preview_changed') {
+        setPreview(result.preview);
+        setStatus(t('importPreviewChanged'));
         return;
       }
-
-      const merged = validateConfig(mergeImportedConfig(config, latest.config));
-      await sendMessage({
-        type: 'SET_CONFIG',
-        payload: { config: merged },
-      });
-      await clearPendingImport();
       setState('done');
       setTimeout(() => window.close(), 700);
     } catch (err) {
+      if (err instanceof Error && 'code' in err && err.code === 'REQUEST_EXPIRED')
+        setState('expired');
       setStatus(t('importFailed', (err as Error).message));
     } finally {
       setBusy(false);
@@ -114,6 +113,8 @@ function ImportPage() {
     );
   }
 
+  const pending = preview?.pending;
+  const config = preview?.current;
   const rows = pending ? flattenImportedConfig(pending.config) : [];
   const baseWillChange =
     !!pending?.config.server?.base && !!config && pending.config.server.base !== config.server.base;
@@ -159,7 +160,7 @@ function ImportPage() {
       {config && pending && (
         <section className="import-section">
           <div className="import-label">{t('finalRequestTargets')}</div>
-          {getServerTargets({ ...config.server, ...pending.config.server }).map((target, i) => (
+          {getServerTargets(preview!.merged.server).map((target, i) => (
             <div className="import-value" key={i}>
               {target}
             </div>
@@ -170,10 +171,20 @@ function ImportPage() {
       <p className="import-hint">{t('importTrustHint')}</p>
 
       <div className="import-actions">
-        <button type="button" className="import-btn secondary" onClick={cancel} disabled={busy}>
+        <button
+          type="button"
+          className="import-btn secondary"
+          onClick={cancel}
+          disabled={busy || state === 'done'}
+        >
           {t('cancel')}
         </button>
-        <button type="button" className="import-btn" onClick={confirm} disabled={busy}>
+        <button
+          type="button"
+          className="import-btn"
+          onClick={confirm}
+          disabled={busy || state === 'done'}
+        >
           {t('importConfirm')}
         </button>
       </div>

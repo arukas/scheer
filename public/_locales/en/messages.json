@@ -76,6 +76,9 @@
     "message": "Import failed: enter at least a backend URL or a create-product endpoint"
   },
   "importSaved": { "message": "Configuration imported and saved" },
+  "importPreviewChanged": {
+    "message": "Settings changed and the preview was updated. Review it and confirm again."
+  },
   "importFailed": { "message": "Import failed: $1" },
   "debugEnabled": { "message": "Debug mode enabled" },
   "debugDisabled": { "message": "Debug mode disabled" },

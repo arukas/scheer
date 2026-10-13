@@ -9,7 +9,7 @@ import type {
 } from './schema';
 import { PLATFORM_KEYS } from './schema';
 import type { PageStatus } from './platform';
-import type { PendingImport } from './integration';
+import type { ConfigImportRequest, ImportPreview } from './integration';
 import { DEBUG_LOG_LEVELS } from './schema';
 import { isPlainObject } from './config';
 
@@ -20,8 +20,10 @@ export interface MessagePayloads {
   GET_CONFIG: undefined;
   SET_CONFIG: { config: Config };
   APPEND_DEBUG_LOG: { entry: DebugLogEntry };
-  SET_PENDING_IMPORT: { pending: PendingImport };
-  CLEAR_PENDING_IMPORT: undefined;
+  REQUEST_CONFIG_IMPORT: { request: ConfigImportRequest; sourceOrigin: string };
+  GET_IMPORT_PREVIEW: { generation: string };
+  CONFIRM_CONFIG_IMPORT: { generation: string; fingerprint: string };
+  CANCEL_CONFIG_IMPORT: { generation: string };
   GET_DEBUG_LOGS: undefined;
   CLEAR_DEBUG_LOGS: undefined;
   EXPORT_DEBUG_LOGS: undefined;
@@ -38,7 +40,7 @@ export type MessageRequest<K extends MessageType = MessageType> = {
     : { type: P; payload: MessagePayloads[P] };
 }[K];
 export type ScheerMessage = MessageRequest;
-export type MessageFailure = { success: false; error: string };
+export type MessageFailure = { success: false; error: string; code?: string };
 export type CreateProductResponse =
   | { success: true; data: CreateProductSuccessResponse; warning?: string }
   | MessageFailure;
@@ -57,8 +59,12 @@ export interface MessageResponses {
   GET_CONFIG: Config;
   SET_CONFIG: { success: true };
   APPEND_DEBUG_LOG: { success: true };
-  SET_PENDING_IMPORT: { success: true };
-  CLEAR_PENDING_IMPORT: { success: true };
+  REQUEST_CONFIG_IMPORT: { success: true };
+  GET_IMPORT_PREVIEW: ImportPreview | null;
+  CONFIRM_CONFIG_IMPORT:
+    | { status: 'saved' }
+    | { status: 'preview_changed'; preview: ImportPreview };
+  CANCEL_CONFIG_IMPORT: { success: true };
   GET_DEBUG_LOGS: DebugLogs;
   CLEAR_DEBUG_LOGS: { success: true };
   EXPORT_DEBUG_LOGS: string;
@@ -78,7 +84,10 @@ export type MessageHandlers = {
 function unwrapResponse<K extends MessageType>(response: unknown): MessageResponses[K] {
   if (response === undefined) throw new Error('消息未收到业务回复');
   if (isPlainObject(response) && response.success === false) {
-    throw new Error(typeof response.error === 'string' ? response.error : '消息处理失败');
+    throw Object.assign(
+      new Error(typeof response.error === 'string' ? response.error : '消息处理失败'),
+      typeof response.code === 'string' ? { code: response.code } : {}
+    );
   }
   return response as MessageResponses[K];
 }
@@ -115,10 +124,31 @@ function validateMessage(message: Record<string, unknown>): void {
       throw new Error('消息缺少有效日志条目');
   }
   if (
-    message.type === 'SET_PENDING_IMPORT' &&
-    (!isPlainObject(message.payload) || !isPlainObject(message.payload.pending))
+    message.type === 'REQUEST_CONFIG_IMPORT' &&
+    (!isPlainObject(message.payload) ||
+      !isPlainObject(message.payload.request) ||
+      typeof message.payload.sourceOrigin !== 'string')
   )
-    throw new Error('消息缺少有效 pending');
+    throw new Error('消息缺少有效导入申请');
+  if (
+    ['GET_IMPORT_PREVIEW', 'CONFIRM_CONFIG_IMPORT', 'CANCEL_CONFIG_IMPORT'].includes(
+      message.type as string
+    )
+  ) {
+    if (
+      !isPlainObject(message.payload) ||
+      typeof message.payload.generation !== 'string' ||
+      !message.payload.generation ||
+      message.payload.generation.length > 128
+    )
+      throw new Error('消息缺少有效导入代次');
+    if (
+      message.type === 'CONFIRM_CONFIG_IMPORT' &&
+      (typeof message.payload.fingerprint !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(message.payload.fingerprint))
+    )
+      throw new Error('消息缺少有效预览指纹');
+  }
   if (message.type === 'EXTRACT_PRODUCT') {
     if (
       !isPlainObject(message.payload) ||
@@ -155,7 +185,13 @@ export function onMessage(
       }
     };
     const fail = (error: unknown) =>
-      reply({ success: false, error: error instanceof Error ? error.message : String(error) });
+      reply({
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof Error && 'code' in error && typeof error.code === 'string'
+          ? { code: error.code }
+          : {}),
+      });
     try {
       validateMessage(input);
       const message = input as ScheerMessage;

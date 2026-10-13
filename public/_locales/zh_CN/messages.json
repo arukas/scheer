@@ -66,6 +66,7 @@
     "message": "导入失败：后端域名与创建商品接口地址至少填写一项"
   },
   "importSaved": { "message": "配置已导入并保存" },
+  "importPreviewChanged": { "message": "设置已变更，预览已更新。请核对后再次确认。" },
   "importFailed": { "message": "导入失败：$1" },
   "debugEnabled": { "message": "Debug 模式已开启" },
   "debugDisabled": { "message": "Debug 模式已关闭" },

@@ -76,6 +76,9 @@
     "message": "Error al importar: introduce una URL de backend o un endpoint para crear productos"
   },
   "importSaved": { "message": "Configuración importada y guardada" },
+  "importPreviewChanged": {
+    "message": "La configuración cambió y la vista previa se actualizó. Revísala y confirma de nuevo."
+  },
   "importFailed": { "message": "Error al importar: $1" },
   "debugEnabled": { "message": "Modo Debug activado" },
   "debugDisabled": { "message": "Modo Debug desactivado" },

@@ -44,20 +44,23 @@ export function getConfigRevision(): number {
 }
 
 export async function setConfig(input: unknown): Promise<Config> {
-  return queueStateWrite(async () => {
-    const current = await getConfig();
-    const config = validateConfig(input, current);
-    if (serverConfigKey(current.server) !== serverConfigKey(config.server)) {
-      await clearTokenStatus();
-      configRevision++;
-    }
-    await configItem.setValue(config);
-    const logs = await getDebugLogs();
-    Object.assign(logs, config.debug);
-    logs.entries = logs.entries.slice(-logs.maxEntries);
-    await debugLogsItem.setValue(logs);
-    return config;
-  });
+  return queueStateWrite(() => writeConfig(input));
+}
+
+/** 仅供已经进入后台队列的配置/导入流程调用，避免嵌套队列死锁。 */
+export async function writeConfig(input: unknown): Promise<Config> {
+  const current = await getConfig();
+  const config = validateConfig(input, current);
+  if (serverConfigKey(current.server) !== serverConfigKey(config.server)) {
+    await clearTokenStatus();
+    configRevision++;
+  }
+  await configItem.setValue(config);
+  const logs = await getDebugLogs();
+  Object.assign(logs, config.debug);
+  logs.entries = logs.entries.slice(-logs.maxEntries);
+  await debugLogsItem.setValue(logs);
+  return config;
 }
 
 export async function setTokenStatusForServer(
