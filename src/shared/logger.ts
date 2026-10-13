@@ -26,21 +26,36 @@ function shouldLog(level: DebugLogLevel, configLevel: DebugLogLevel, enabled: bo
   return LEVEL_PRIORITY[level] >= LEVEL_PRIORITY[configLevel];
 }
 
-export function redactSensitive(payload: Record<string, unknown>): Record<string, unknown> {
+/** 只清洗调用方已知的凭据值；不声称能识别任意秘密。 */
+export function redactText(value: string, secrets: readonly string[] = []): string {
+  for (const secret of [...secrets].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    value = value.split(secret).join('<redacted>');
+  }
+  return value;
+}
+
+export function redactSensitive(
+  payload: Record<string, unknown>,
+  secrets: readonly string[] = []
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
     if (SENSITIVE_KEY_RE.test(key)) {
       out[key] = '<redacted>';
     } else if (typeof value === 'string' && BEARER_RE.test(value)) {
       out[key] = '<redacted>';
+    } else if (typeof value === 'string') {
+      out[key] = redactText(value, secrets);
     } else if (Array.isArray(value)) {
       out[key] = value.map((item) =>
         typeof item === 'object' && item !== null
-          ? redactSensitive(item as Record<string, unknown>)
-          : item
+          ? redactSensitive(item as Record<string, unknown>, secrets)
+          : typeof item === 'string'
+            ? redactText(item, secrets)
+            : item
       );
     } else if (typeof value === 'object' && value !== null) {
-      out[key] = redactSensitive(value as Record<string, unknown>);
+      out[key] = redactSensitive(value as Record<string, unknown>, secrets);
     } else {
       out[key] = value;
     }
@@ -67,38 +82,42 @@ function normalizePayload(payload: unknown): Record<string, unknown> | undefined
   return { value: payload };
 }
 
-export function sanitizePayload(payload?: unknown): Record<string, unknown> | undefined {
-  return truncateBody(redactSensitive(normalizePayload(payload) ?? {}));
+export function sanitizePayload(
+  payload?: unknown,
+  secrets: readonly string[] = []
+): Record<string, unknown> | undefined {
+  return truncateBody(redactSensitive(normalizePayload(payload) ?? {}, secrets));
 }
 
 export function buildLogEntry(
   context: string,
   level: DebugLogLevel,
   message: string,
-  payload?: unknown
+  payload?: unknown,
+  secrets: readonly string[] = []
 ): DebugLogEntry {
   return {
     timestamp: new Date().toISOString(),
     level,
     context,
-    message,
-    payload: sanitizePayload(payload),
+    message: redactText(message, secrets),
+    payload: sanitizePayload(payload, secrets),
   };
 }
 
-export function createLogger(context: string): Logger {
+export function createLogger(context: string, secrets: readonly string[] = []): Logger {
   return {
     debug(message: string, payload?: unknown) {
-      return log(context, 'debug', message, payload);
+      return log(context, 'debug', message, payload, secrets);
     },
     info(message: string, payload?: unknown) {
-      return log(context, 'info', message, payload);
+      return log(context, 'info', message, payload, secrets);
     },
     warn(message: string, payload?: unknown) {
-      return log(context, 'warn', message, payload);
+      return log(context, 'warn', message, payload, secrets);
     },
     error(message: string, payload?: unknown) {
-      return log(context, 'error', message, payload);
+      return log(context, 'error', message, payload, secrets);
     },
   };
 }
@@ -107,29 +126,30 @@ function log(
   context: string,
   level: DebugLogLevel,
   message: string,
-  payload?: unknown
+  payload?: unknown,
+  secrets: readonly string[] = []
 ): Promise<void> {
   // 异步读取配置，不阻塞业务
   return getDebugLogs()
     .then((logs) => {
-      const entry = buildLogEntry(context, level, message, payload);
+      const entry = buildLogEntry(context, level, message, payload, secrets);
       const configLevel = logs.level ?? 'info';
 
       // console 输出规则：按配置的 level 过滤
       if (shouldLog(level, configLevel, logs.enabled)) {
         const consoleMethod =
           level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
-        consoleMethod(`[${context}] ${message}`, entry.payload ?? '');
+        consoleMethod(`[${context}] ${entry.message}`, entry.payload ?? '');
       }
 
       // storage 写入规则：enabled && persist && 满足 level 过滤
       if (logs.enabled && logs.persist && shouldLog(level, configLevel, logs.enabled)) {
         return appendDebugLog(entry).catch((err) => {
-          console.error('[logger] failed to persist debug log', err);
+          console.error('[logger] failed to persist debug log', redactText(String(err), secrets));
         });
       }
     })
     .catch((err) => {
-      console.error('[logger] failed to read debug logs config', err);
+      console.error('[logger] failed to read debug logs config', redactText(String(err), secrets));
     });
 }

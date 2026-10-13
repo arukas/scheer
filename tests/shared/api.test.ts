@@ -69,6 +69,18 @@ describe('resolveEndpoint', () => {
 });
 
 describe('buildCurl', () => {
+  it('redacts the explicitly configured credential header case-insensitively', () => {
+    const curl = buildCurl(
+      'https://api.example.test/me',
+      {
+        headers: { 'x-CrEdEnTiAl': 'placeholder-secret' },
+      },
+      undefined,
+      ['X-Credential']
+    );
+    expect(curl).not.toContain('placeholder-secret');
+    expect(curl).toContain('<redacted>');
+  });
   it('builds a POST curl with headers and body', () => {
     const curl = buildCurl('https://api.example.com/scheer/products', {
       method: 'POST',

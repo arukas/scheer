@@ -19,6 +19,20 @@ vi.mock('@/shared/storage', () => ({
 }));
 
 describe('logger helpers', () => {
+  it('redacts known credentials from messages, nested strings and string arrays', () => {
+    const entry = buildLogEntry(
+      'test',
+      'error',
+      'echo placeholder-secret',
+      {
+        preview: 'echo placeholder-secret',
+        nested: { values: ['placeholder-secret'] },
+      },
+      ['placeholder-secret']
+    );
+    expect(JSON.stringify(entry)).not.toContain('placeholder-secret');
+    expect(entry.message).toBe('echo <redacted>');
+  });
   it('redacts Authorization header', () => {
     const payload = {
       url: 'https://api.example.com/v1/products',

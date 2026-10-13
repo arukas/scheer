@@ -21,7 +21,8 @@ vi.mock('wxt/storage', () => ({
     },
   },
 }));
-vi.mock('@/shared/logger', () => ({
+vi.mock('@/shared/logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shared/logger')>()),
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

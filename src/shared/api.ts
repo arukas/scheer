@@ -6,12 +6,15 @@
  * - 自动记录请求/响应日志，并生成可复现的 curl 命令（已脱敏）
  */
 
-import type { CreateProductPayload, CreateProductSuccessResponse, ServerConfig } from './schema';
-import { createLogger } from './logger';
+import type {
+  CreateProductPayload,
+  CreateProductSuccessResponse,
+  ServerConfig,
+  Logger,
+} from './schema';
+import { createLogger, redactText } from './logger';
 import { resolveEndpoint } from './config';
 export { isAbsoluteUrl, resolveEndpoint } from './config';
-
-const log = createLogger('shared/api');
 
 const SENSITIVE_HEADER_RE = /secret|authorization|token|password|cookie|api[-_]?key/i;
 const MAX_CURL_BODY_LENGTH = 2048;
@@ -62,8 +65,15 @@ function normalizeHeaders(headers: HeadersInit): [string, string][] {
   ]);
 }
 
-function redactHeaderValue(key: string, value: string): string {
-  return SENSITIVE_HEADER_RE.test(key) ? '<redacted>' : value;
+function redactHeaders(
+  headers: HeadersInit,
+  sensitiveHeaders: readonly string[]
+): [string, string][] {
+  const names = sensitiveHeaders.map((name) => name.toLowerCase());
+  return normalizeHeaders(headers).map(([key, value]) => [
+    key,
+    SENSITIVE_HEADER_RE.test(key) || names.includes(key.toLowerCase()) ? '<redacted>' : value,
+  ]);
 }
 
 /**
@@ -71,7 +81,12 @@ function redactHeaderValue(key: string, value: string): string {
  * - Authorization 等敏感头自动替换为 <redacted>
  * - body 过长时截断，避免日志条目过大
  */
-export function buildCurl(url: string, options: RequestInit, bodySummary?: string): string {
+export function buildCurl(
+  url: string,
+  options: RequestInit,
+  bodySummary?: string,
+  sensitiveHeaders: readonly string[] = []
+): string {
   const parts: string[] = ['curl'];
   const method = options.method ?? 'GET';
   if (method !== 'GET') {
@@ -79,9 +94,8 @@ export function buildCurl(url: string, options: RequestInit, bodySummary?: strin
   }
 
   if (options.headers) {
-    for (const [key, value] of normalizeHeaders(options.headers)) {
-      const safeValue = redactHeaderValue(key, value);
-      parts.push(`-H '${escapeShell(key)}: ${escapeShell(safeValue)}'`);
+    for (const [key, value] of redactHeaders(options.headers, sensitiveHeaders)) {
+      parts.push(`-H '${escapeShell(key)}: ${escapeShell(value)}'`);
     }
   }
 
@@ -173,7 +187,11 @@ export function parseRateLimitHeaders(headers: Headers): RateLimitInfo | null {
  * 全局限流检查：所有后端请求的响应都会经过这里。
  * 额度用尽（<= 0）或接近阈值时写 warn 日志，不影响本次请求的结果。
  */
-async function checkRateLimitHeaders(headers: Headers, operation: string): Promise<void> {
+async function checkRateLimitHeaders(
+  headers: Headers,
+  operation: string,
+  log: Logger
+): Promise<void> {
   const info = parseRateLimitHeaders(headers);
   if (!info) return;
 
@@ -191,6 +209,12 @@ export async function submitCreateProduct(
   payload: CreateProductPayload,
   server: ServerConfig
 ): Promise<CreateProductSuccessResponse> {
+  const secrets = [server.secret, ...Object.values(server.headers ?? {})];
+  const sensitiveHeaders = [
+    server.secret_header?.trim() || 'Authorization',
+    ...Object.keys(server.headers ?? {}),
+  ];
+  const log = createLogger('shared/api', secrets);
   const url = resolveEndpoint(server.base, server.create_product_endpoint);
   if (!url) {
     throw new Error('创建商品接口地址未配置');
@@ -218,17 +242,17 @@ export async function submitCreateProduct(
   await log.info('发送创建商品请求', {
     url,
     method: requestOptions.method,
-    headers: requestOptions.headers,
+    headers: Object.fromEntries(redactHeaders(requestOptions.headers!, sensitiveHeaders)),
     payloadSummary: summarizePayload(payload),
     bodyBytes: bodyString.length,
-    curl: buildCurl(url, requestOptions, bodySummary),
+    curl: buildCurl(url, requestOptions, bodySummary, sensitiveHeaders),
   });
 
   try {
     const res = await fetch(url, requestOptions);
-    await checkRateLimitHeaders(res.headers, 'create_product');
+    await checkRateLimitHeaders(res.headers, 'create_product', log);
     const text = await res.text();
-    const preview = text.trim().slice(0, MAX_RESPONSE_PREVIEW);
+    const preview = redactText(text, secrets).trim().slice(0, MAX_RESPONSE_PREVIEW);
 
     if (!res.ok) {
       let message = `请求失败：${res.status}`;
@@ -281,9 +305,10 @@ export async function submitCreateProduct(
       message: data.message,
     };
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = redactText(err instanceof Error ? err.message : String(err), secrets);
     await log.error('创建商品请求异常', { error });
-    throw err;
+    // eslint-disable-next-line preserve-caught-error -- 原始错误可能回显凭据，不能作为 cause 导出。
+    throw new Error(error);
   } finally {
     clearTimeout(timer);
   }
@@ -293,6 +318,12 @@ export async function submitCreateProduct(
  * 测试后端连接：请求 current_user_endpoint，验证鉴权与连通性。
  */
 export async function testBackendConnection(server: ServerConfig): Promise<unknown> {
+  const secrets = [server.secret, ...Object.values(server.headers ?? {})];
+  const sensitiveHeaders = [
+    server.secret_header?.trim() || 'Authorization',
+    ...Object.keys(server.headers ?? {}),
+  ];
+  const log = createLogger('shared/api', secrets);
   const url = resolveEndpoint(server.base, server.current_user_endpoint);
   if (!url) {
     throw new Error('当前用户信息接口地址未配置');
@@ -311,15 +342,15 @@ export async function testBackendConnection(server: ServerConfig): Promise<unkno
   await log.info('发送后端连接测试请求', {
     url,
     method: requestOptions.method,
-    headers: requestOptions.headers,
-    curl: buildCurl(url, requestOptions),
+    headers: Object.fromEntries(redactHeaders(requestOptions.headers!, sensitiveHeaders)),
+    curl: buildCurl(url, requestOptions, undefined, sensitiveHeaders),
   });
 
   try {
     const res = await fetch(url, requestOptions);
-    await checkRateLimitHeaders(res.headers, 'current_user');
+    await checkRateLimitHeaders(res.headers, 'current_user', log);
     const text = await res.text();
-    const preview = text.trim().slice(0, MAX_RESPONSE_PREVIEW);
+    const preview = redactText(text, secrets).trim().slice(0, MAX_RESPONSE_PREVIEW);
 
     if (!res.ok) {
       let message = `连接失败：${res.status}`;
@@ -352,9 +383,10 @@ export async function testBackendConnection(server: ServerConfig): Promise<unkno
       throw new Error(`后端返回不是合法 JSON：${preview}`);
     }
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error = redactText(err instanceof Error ? err.message : String(err), secrets);
     await log.error('后端连接测试异常', { error });
-    throw err;
+    // eslint-disable-next-line preserve-caught-error -- 原始错误可能回显凭据，不能作为 cause 导出。
+    throw new Error(error);
   } finally {
     clearTimeout(timer);
   }
