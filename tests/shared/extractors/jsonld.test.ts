@@ -3,6 +3,7 @@ import { extractJsonLdProduct } from '@/shared/extractors/jsonld';
 import { extractProduct } from '@/shared/extract';
 
 vi.mock('@/shared/logger', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
+vi.mock('@/shared/storage', () => ({ getConfig: async () => ({}) }));
 
 function docFor(value: unknown): Document {
   const doc = document.implementation.createHTMLDocument();

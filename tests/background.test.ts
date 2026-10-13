@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CONFIG } from '@/shared/schema';
+import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 import type { Config } from '@/shared/schema';
 import type { ScheerMessage } from '@/shared/messaging';
 import { webcrypto } from 'node:crypto';
@@ -382,6 +382,45 @@ describe('background request boundaries', () => {
       success: false,
       error: 'config storage unavailable',
     });
+  });
+
+  it('blocks status and creation when a stale content script reports a disabled platform as available', async () => {
+    values['local:config'] = {
+      ...storedConfig,
+      platforms: Object.fromEntries(PLATFORM_KEYS.map((key) => [key, key !== 'shopify'])),
+    };
+    expect(await request({ type: 'GET_PAGE_STATUS' })).toMatchObject({
+      platform: 'shopify',
+      canExtract: false,
+      reason: 'platformDisabled',
+    });
+    expect(await request({ type: 'CREATE_PRODUCT' })).toMatchObject({
+      success: false,
+      error: 'platformDisabled',
+    });
+    expect(chrome.tabs.sendMessage).not.toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ type: 'EXTRACT_PRODUCT' })
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the platform before submitting if it was disabled during extraction', async () => {
+    vi.mocked(chrome.tabs.sendMessage).mockImplementation(async (_tabId, message) => {
+      if ((message as { type: string }).type === 'EXTRACT_PRODUCT') {
+        values['local:config'] = {
+          ...storedConfig,
+          platforms: Object.fromEntries(PLATFORM_KEYS.map((key) => [key, key !== 'shopify'])),
+        };
+        return { success: true, payload };
+      }
+      return pageStatus;
+    });
+    expect(await request({ type: 'CREATE_PRODUCT' })).toMatchObject({
+      success: false,
+      error: 'platformDisabled',
+    });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('accepts sanitized content logs but rejects privileged writes from content', async () => {

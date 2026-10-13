@@ -204,9 +204,6 @@ function sanitizeCrawl(input: Record<string, unknown>): Partial<CrawlConfig> {
       case 'review_max_pages':
         out.review_max_pages = asInt(value, 'crawl.review_max_pages', 1, 100);
         break;
-      case 'confirm_before_submit':
-        out.confirm_before_submit = asBoolean(value, 'crawl.confirm_before_submit');
-        break;
       default:
         break;
     }
@@ -251,51 +248,6 @@ function sanitizePlatforms(input: Record<string, unknown>): Partial<Record<Platf
   return out;
 }
 
-function sanitizeRetry(input: Record<string, unknown>): Partial<NonNullable<Config['retry']>> {
-  const out: Partial<NonNullable<Config['retry']>> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (value === undefined) continue;
-    switch (key) {
-      case 'max_attempts':
-        out.max_attempts = asInt(value, 'retry.max_attempts', 0, 10);
-        break;
-      case 'backoff_base_ms':
-        out.backoff_base_ms = asInt(value, 'retry.backoff_base_ms', 0, 60000);
-        break;
-      case 'retryable_status': {
-        if (!Array.isArray(value) || value.length > 20) {
-          fail('retry.retryable_status: expected array of up to 20 HTTP status codes');
-        }
-        out.retryable_status = value.map((item, i) =>
-          asInt(item, `retry.retryable_status[${i}]`, 100, 599)
-        );
-        break;
-      }
-      default:
-        break;
-    }
-  }
-  return out;
-}
-
-function sanitizeUi(input: Record<string, unknown>): Partial<NonNullable<Config['ui']>> {
-  const out: Partial<NonNullable<Config['ui']>> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (value === undefined) continue;
-    switch (key) {
-      case 'notify_success':
-        out.notify_success = asBoolean(value, 'ui.notify_success');
-        break;
-      case 'notify_failure':
-        out.notify_failure = asBoolean(value, 'ui.notify_failure');
-        break;
-      default:
-        break;
-    }
-  }
-  return out;
-}
-
 function sanitizeStorage(input: Record<string, unknown>): Partial<NonNullable<Config['storage']>> {
   const out: Partial<NonNullable<Config['storage']>> = {};
   for (const [key, value] of Object.entries(input)) {
@@ -303,12 +255,6 @@ function sanitizeStorage(input: Record<string, unknown>): Partial<NonNullable<Co
     switch (key) {
       case 'keep_history_days':
         out.keep_history_days = asInt(value, 'storage.keep_history_days', 0, 3650);
-        break;
-      case 'product_dedup_key':
-        out.product_dedup_key = asString(value, 'storage.product_dedup_key', 128, false);
-        break;
-      case 'review_dedup_key':
-        out.review_dedup_key = asString(value, 'storage.review_dedup_key', 128, false);
         break;
       default:
         break;
@@ -354,12 +300,6 @@ function sanitizeConfig(input: unknown, allowUnconfigured: boolean): ImportedCon
   const platforms = pickSection(input, 'platforms', sanitizePlatforms);
   if (platforms) out.platforms = platforms as Record<PlatformKey, boolean>;
 
-  const retry = pickSection(input, 'retry', sanitizeRetry);
-  if (retry) out.retry = retry as ImportedConfig['retry'];
-
-  const ui = pickSection(input, 'ui', sanitizeUi);
-  if (ui) out.ui = ui as ImportedConfig['ui'];
-
   const storageSection = pickSection(input, 'storage', sanitizeStorage);
   if (storageSection) out.storage = storageSection as ImportedConfig['storage'];
 
@@ -373,30 +313,18 @@ function sanitizeConfig(input: unknown, allowUnconfigured: boolean): ImportedCon
  * 把存储的配置与默认值做兜底合并，确保嵌套字段不缺省。
  */
 export function mergeWithDefaultConfig(stored: Config): Config {
+  // 旧存储可能只有部分平台开关；新增/缺失平台保持可用，外部导入仍须完整映射。
+  const platforms = stored.platforms
+    ? Object.fromEntries(PLATFORM_KEYS.map((key) => [key, stored.platforms?.[key] ?? true]))
+    : undefined;
+  const supported = sanitizeConfig({ ...stored, platforms }, true);
   return {
     ...DEFAULT_CONFIG,
-    ...stored,
-    server: { ...DEFAULT_CONFIG.server, ...stored.server },
-    crawl: { ...DEFAULT_CONFIG.crawl, ...stored.crawl },
-    debug: { ...DEFAULT_CONFIG.debug, ...stored.debug },
-    storage: { ...DEFAULT_CONFIG.storage!, ...stored.storage },
-    ...(stored.retry
-      ? {
-          retry: {
-            max_attempts: stored.retry.max_attempts ?? 5,
-            backoff_base_ms: stored.retry.backoff_base_ms ?? 2000,
-            retryable_status: stored.retry.retryable_status ?? [408, 429, 500, 502, 503, 504],
-          },
-        }
-      : {}),
-    ...(stored.ui
-      ? {
-          ui: {
-            notify_success: stored.ui.notify_success ?? true,
-            notify_failure: stored.ui.notify_failure ?? true,
-          },
-        }
-      : {}),
+    ...supported,
+    server: { ...DEFAULT_CONFIG.server, ...supported.server },
+    crawl: { ...DEFAULT_CONFIG.crawl, ...supported.crawl },
+    debug: { ...DEFAULT_CONFIG.debug, ...supported.debug },
+    storage: { ...DEFAULT_CONFIG.storage!, ...supported.storage },
   };
 }
 
@@ -421,8 +349,6 @@ export function mergeImportedConfig(current: Config, imported: ImportedConfig): 
     crawl: { ...current.crawl, ...imported.crawl },
     debug: { ...current.debug, ...imported.debug },
     platforms: imported.platforms ?? current.platforms,
-    retry: mergeOptionalNested(current.retry, imported.retry),
-    ui: mergeOptionalNested(current.ui, imported.ui),
     storage: mergeOptionalNested(current.storage, imported.storage),
   };
   const next = mergeWithDefaultConfig(merged);

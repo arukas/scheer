@@ -104,6 +104,15 @@ export default defineBackground(() => {
             };
           }
           const { source } = result;
+          if (
+            result.status.platform &&
+            (await getConfig()).platforms?.[result.status.platform] === false
+          )
+            return {
+              ...result.status,
+              canExtract: false,
+              reason: t('platformDisabled', result.status.platform),
+            };
           log.debug(`GET_PAGE_STATUS (from ${source})`, result.status);
           return result.status;
         } catch (err) {
@@ -248,6 +257,8 @@ export default defineBackground(() => {
           if (!pageStatus.canExtract || !pageStatus.platform) {
             throw new Error(pageStatus.reason || '当前页面不可采集');
           }
+          if ((await getConfig()).platforms?.[pageStatus.platform] === false)
+            throw new Error(t('platformDisabled', pageStatus.platform));
 
           log.info('请求内容脚本采集商品', { url: pageStatus.url, platform: pageStatus.platform });
           const extractResponse = await sendToContentScript(tab.id, {
@@ -261,6 +272,8 @@ export default defineBackground(() => {
 
           const payload = extractResponse.payload;
           const config = await getConfig();
+          if (config.platforms?.[pageStatus.platform] === false)
+            throw new Error(t('platformDisabled', pageStatus.platform));
           if (!config.server.secret) {
             throw new Error('后端密钥未配置');
           }

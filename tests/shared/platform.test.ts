@@ -6,11 +6,15 @@ import {
   detectPlatformByHtml,
   detectPlatform,
   getPageStatus,
+  checkCanExtract,
   isAllowedProductUrl,
   extractAmazonAsinFromUrl,
 } from '@/shared/platform';
+import { getConfig } from '@/shared/storage';
+import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
 vi.mock('@/shared/storage', () => ({
+  getConfig: vi.fn(async () => DEFAULT_CONFIG),
   getDebugLogs: () =>
     Promise.resolve({
       enabled: false,
@@ -21,6 +25,35 @@ vi.mock('@/shared/storage', () => ({
     }),
   appendDebugLog: () => Promise.resolve(),
 }));
+
+it.each(PLATFORM_KEYS)('reports explicitly disabled %s as unavailable', async (platform) => {
+  vi.mocked(getConfig).mockResolvedValueOnce({
+    ...DEFAULT_CONFIG,
+    platforms: Object.fromEntries(PLATFORM_KEYS.map((key) => [key, false])) as Record<
+      typeof platform,
+      boolean
+    >,
+  });
+  expect(await checkCanExtract(platform)).toMatchObject({
+    canExtract: false,
+    reason: 'platformDisabled',
+  });
+});
+
+it('applies the platform switch to page status', async () => {
+  vi.mocked(getConfig).mockResolvedValueOnce({
+    ...DEFAULT_CONFIG,
+    platforms: Object.fromEntries(PLATFORM_KEYS.map((key) => [key, false])) as Record<
+      (typeof PLATFORM_KEYS)[number],
+      boolean
+    >,
+  });
+  expect(await getPageStatus('https://demo.myshopify.com/products/test')).toMatchObject({
+    platform: 'shopify',
+    canExtract: false,
+    reason: 'platformDisabled',
+  });
+});
 
 function createApiResponse(overrides: { ok: boolean; status?: number; json?: unknown }) {
   return {

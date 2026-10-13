@@ -124,8 +124,12 @@ export function Popup() {
         if (disposed || generation !== configGeneration) return;
         const changed =
           !currentConfig || serverConfigKey(currentConfig.server) !== serverConfigKey(cfg.server);
+        const platformsChanged =
+          currentConfig !== null &&
+          JSON.stringify(currentConfig.platforms) !== JSON.stringify(cfg.platforms);
         currentConfig = cfg;
         setConfig(cfg);
+        if (platformsChanged) void refreshPage();
         if (changed || forceToken) void refreshTokenStatus();
       } catch {
         if (!disposed && generation === configGeneration) {
@@ -221,7 +225,7 @@ export function Popup() {
   }
 
   async function createProduct() {
-    if (!configReady || !status?.canExtract) return;
+    if (!configReady || !currentStatus?.canExtract) return;
     setSubmitting(true);
     setSubmitResult(null);
     const generation = sourceGeneration.current;
@@ -240,8 +244,12 @@ export function Popup() {
   }
 
   const configReady = Boolean(config && isServerConfigReady(config));
+  const currentStatus =
+    status?.platform && config?.platforms?.[status.platform] === false
+      ? { ...status, canExtract: false, reason: t('platformDisabled', status.platform) }
+      : status;
 
-  const canCreate = configReady && hasHostPermission && status?.canExtract;
+  const canCreate = configReady && hasHostPermission && currentStatus?.canExtract;
 
   const tokenView = getTokenView(tokenState);
 
@@ -261,21 +269,21 @@ export function Popup() {
 
       <section className="popup-section">
         <h2 className="popup-section-title">{t('currentPage')}</h2>
-        {status ? (
+        {currentStatus ? (
           <div className="popup-status">
             <div className="popup-row">
               <span className="popup-label">{t('platform')}</span>
-              <span className="popup-value">{status.platform ?? t('unknown')}</span>
+              <span className="popup-value">{currentStatus.platform ?? t('unknown')}</span>
             </div>
             <div className="popup-row">
               <span className="popup-label">{t('extractionStatus')}</span>
-              <span className={`popup-value ${status.canExtract ? 'success' : 'warning'}`}>
-                {t(status.canExtract ? 'extractable' : 'notExtractable')}
+              <span className={`popup-value ${currentStatus.canExtract ? 'success' : 'warning'}`}>
+                {t(currentStatus.canExtract ? 'extractable' : 'notExtractable')}
               </span>
             </div>
             <div className="popup-row">
               <span className="popup-label">{t('reason')}</span>
-              <span className="popup-value muted">{status.reason}</span>
+              <span className="popup-value muted">{currentStatus.reason}</span>
             </div>
           </div>
         ) : (
@@ -324,7 +332,7 @@ export function Popup() {
         {configReady && !hasHostPermission && (
           <p className="popup-hint">{t('grantPermissionHint')}</p>
         )}
-        {configReady && hasHostPermission && !status?.canExtract && (
+        {configReady && hasHostPermission && !currentStatus?.canExtract && (
           <p className="popup-hint">{t('unsupportedPageHint')}</p>
         )}
         {submitResult && (

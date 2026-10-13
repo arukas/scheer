@@ -151,9 +151,10 @@ export type DebugLogLevel = (typeof DEBUG_LOG_LEVELS)[number];
 export interface CrawlConfig {
   product_mode: 'manual';
   extract_reviews: false;
+  /** v2 占位，当前不采集评论。 */
   review_strategy?: 'visible';
+  /** v2 占位，当前不翻页采集评论。 */
   review_max_pages?: number;
-  confirm_before_submit?: boolean;
 }
 
 /** Debug 子配置 */
@@ -173,10 +174,9 @@ export interface Config {
   server: ServerConfig;
   crawl: CrawlConfig;
   debug: DebugConfig;
+  /** 显式 false 禁用；无映射的旧配置全部可用。 */
   platforms?: Record<PlatformKey, boolean>;
-  retry?: { max_attempts: number; backoff_base_ms: number; retryable_status: number[] };
-  ui?: { notify_success: boolean; notify_failure: boolean };
-  storage?: { keep_history_days: number; product_dedup_key: string; review_dedup_key?: string };
+  storage?: { keep_history_days: number };
 }
 
 /**
@@ -189,8 +189,6 @@ export interface ImportedConfig {
   crawl?: Partial<CrawlConfig>;
   debug?: Partial<DebugConfig>;
   platforms?: Record<PlatformKey, boolean>;
-  retry?: Partial<NonNullable<Config['retry']>>;
-  ui?: Partial<NonNullable<Config['ui']>>;
   storage?: Partial<NonNullable<Config['storage']>>;
 }
 
@@ -206,7 +204,6 @@ export const DEFAULT_CONFIG: Config = {
   crawl: {
     product_mode: 'manual',
     extract_reviews: false,
-    confirm_before_submit: true,
   },
   debug: {
     enabled: false,
@@ -216,7 +213,6 @@ export const DEFAULT_CONFIG: Config = {
   },
   storage: {
     keep_history_days: 30,
-    product_dedup_key: 'source_url',
   },
 };
 

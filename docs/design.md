@@ -389,26 +389,28 @@ v1 不定义。评论等待 v2。
     "extract_reviews": false, // v1 固定 false；评论等待 v2
     "review_strategy": "visible", // v2 占位
     "review_max_pages": 5, // v2 占位
-    "confirm_before_submit": true,
   },
   "platforms": {
-    // 平台开关
+    // 平台开关，导入须完整提供全部 11 个平台；显式 false 拒绝采集/创建
     "shopify": true,
-    "tiktok": true /* ... */,
+    "newshop": true,
+    "shopbase": true,
+    "shopline": true,
+    "xshoppy": true,
+    "shoplazza": true,
+    "tiktok": true,
+    "wordpress": true,
+    "shadowshop": true,
+    "amazon": true,
+    "alibaba1688": true,
   },
-  "retry": {
-    "max_attempts": 5,
-    "backoff_base_ms": 2000,
-    "retryable_status": [408, 429, 500, 502, 503, 504],
-  },
-  "ui": { "notify_success": true, "notify_failure": true },
   "storage": {
-    "keep_history_days": 30,
-    "product_dedup_key": "source_url",
-    "review_dedup_key": "external_id", // v2 占位
+    "keep_history_days": 30, // 0 表示不限留存
   },
 }
 ```
+
+`retry`、`ui.notify_*`、`crawl.confirm_before_submit` 与 storage 的商品/评论去重键已退役，旧配置中的这些字段兼容忽略；当前不提供自动重试、通知开关、提交前确认或去重。读取与保存保留其余有效配置以及原有日志/历史。评论相关占位不表示已实现采集。
 
 ### 6.4 本地历史项（HistoryItem）
 
@@ -590,7 +592,7 @@ Chrome 持续收紧非商店扩展，若未来开发者模式被进一步限制�
 ## 12. 可靠性与运维
 
 - **重试**：v1 不自动重试；失败后展示错误，用户手动点击重试。
-- **去重**：v1 不做复杂去重 / upsert；可在本地 history 提醒“当前 URL 曾提交过”，是否再次提交由用户决定。
+- **去重**：v1 不提供去重、upsert 或历史重复提醒；本地 history 只记录结果，不能保证后端幂等。
 - **日志**：保留最近 N 条请求 / 响应（脱敏）；"导出诊断包"。
 - **选择器热更新**：v1 不做远端规则热更新；规则随扩展版本发布。
 

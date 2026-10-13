@@ -12,6 +12,7 @@
 
 import type { PlatformKey } from './schema';
 import { createLogger } from './logger';
+import { getConfig } from './storage';
 import { t } from './i18n';
 
 export interface PageStatus {
@@ -383,6 +384,8 @@ export async function checkCanExtract(
   if (!platform) {
     return { canExtract: false, reason: t('unsupportedPlatform') };
   }
+  if ((await getConfig()).platforms?.[platform] === false)
+    return { canExtract: false, reason: t('platformDisabled', platform) };
   // 占位：默认认为可抓，后续由具体抓取器探测 DOM/API/注水对象
   return { canExtract: true, reason: t('platformRecognized') };
 }

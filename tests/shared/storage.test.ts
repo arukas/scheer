@@ -69,6 +69,30 @@ describe('storage', () => {
     expect(read.server.secret).toBe('test-secret');
   });
 
+  it('retires old capability fields without clearing supported settings, logs or history', async () => {
+    mockValues['local:config'] = {
+      ...DEFAULT_CONFIG,
+      server: { ...DEFAULT_CONFIG.server, secret: 'keep-secret' },
+      crawl: { ...DEFAULT_CONFIG.crawl, confirm_before_submit: true },
+      retry: { max_attempts: 9 },
+      ui: { notify_success: false },
+      storage: { keep_history_days: 0, product_dedup_key: 'source_url' },
+    };
+    mockValues['local:history'] = [{ id: 'kept-history' }];
+    await setDebugLogs({
+      ...enabledLogs,
+      entries: [{ timestamp: '1', context: 'test', level: 'info', message: 'kept-log' }],
+    });
+    expect(await getConfig()).not.toHaveProperty('retry');
+    await setConfig({ debug: { ...DEFAULT_CONFIG.debug, enabled: true } });
+    expect(await getConfig()).toMatchObject({
+      server: { secret: 'keep-secret' },
+      storage: { keep_history_days: 0 },
+    });
+    expect(await getHistory()).toEqual([{ id: 'kept-history' }]);
+    expect((await getDebugLogs()).entries[0].message).toBe('kept-log');
+  });
+
   it('returns default debug logs when not set', async () => {
     const logs = await getDebugLogs();
     expect(logs).toEqual(DEFAULT_DEBUG_LOGS);

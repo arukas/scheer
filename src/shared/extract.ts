@@ -5,6 +5,8 @@
  */
 
 import { createLogger } from './logger';
+import { getConfig } from './storage';
+import { t } from './i18n';
 import type { CreateProductPayload, PlatformKey } from './schema';
 import { extractShopifyProduct } from './extractors/shopify';
 import { extractShoplineProduct } from './extractors/shopline';
@@ -25,6 +27,8 @@ export async function extractProduct(
   platform: PlatformKey,
   doc: Document
 ): Promise<CreateProductPayload> {
+  if ((await getConfig()).platforms?.[platform] === false)
+    throw new Error(t('platformDisabled', platform));
   switch (platform) {
     case 'shopify':
       return extractShopifyProduct(url);

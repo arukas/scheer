@@ -11,6 +11,7 @@
   "currentPage": { "message": "当前页面" },
   "platform": { "message": "平台" },
   "unknown": { "message": "未知" },
+  "platformDisabled": { "message": "平台 $1 已在配置中禁用" },
   "extractionStatus": { "message": "采集状态" },
   "extractable": { "message": "可采集" },
   "notExtractable": { "message": "不可采集" },

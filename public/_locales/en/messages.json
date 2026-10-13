@@ -11,6 +11,7 @@
   "currentPage": { "message": "Current page" },
   "platform": { "message": "Platform" },
   "unknown": { "message": "Unknown" },
+  "platformDisabled": { "message": "Platform $1 is disabled in settings" },
   "extractionStatus": { "message": "Extraction status" },
   "extractable": { "message": "Available" },
   "notExtractable": { "message": "Unavailable" },

@@ -180,7 +180,7 @@ export interface ImportPreviewRow {
   sensitive: boolean;
 }
 
-const SECTION_ORDER = ['server', 'crawl', 'debug', 'platforms', 'retry', 'ui', 'storage'] as const;
+const SECTION_ORDER = ['server', 'crawl', 'debug', 'platforms', 'storage'] as const;
 
 /** 把清洗后的 ImportedConfig 展平成预览行（section 固定顺序，section 内按字段名排序），供确认页逐行展示 */
 export function flattenImportedConfig(config: ImportedConfig): ImportPreviewRow[] {

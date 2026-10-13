@@ -5,7 +5,9 @@ import {
   validateServerReady,
   parseImportedConfigText,
   mergeImportedConfig,
+  mergeWithDefaultConfig,
 } from '@/shared/config';
+import type { Config } from '@/shared/schema';
 import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
 const invalid = [
@@ -20,6 +22,48 @@ const invalid = [
 ];
 
 describe('shared configuration validation', () => {
+  it('preserves legacy partial platform switches on read and enables missing platforms', () => {
+    const current = mergeWithDefaultConfig({
+      ...DEFAULT_CONFIG,
+      platforms: { shopify: false },
+    } as Config);
+    expect(current.platforms?.shopify).toBe(false);
+    expect(current.platforms?.amazon).toBe(true);
+    expect(() => sanitizeImportedConfig({ platforms: { shopify: false } })).toThrow();
+    expect(validateConfig({ debug: { level: 'warn' } }, current).platforms).toEqual(
+      current.platforms
+    );
+  });
+  it('ignores retired fields on import, validation and read while retaining supported settings', () => {
+    const legacy = {
+      ...DEFAULT_CONFIG,
+      server: { ...DEFAULT_CONFIG.server, secret: 'keep-secret' },
+      crawl: { ...DEFAULT_CONFIG.crawl, confirm_before_submit: 'obsolete' },
+      debug: { ...DEFAULT_CONFIG.debug, level: 'warn' },
+      retry: 'obsolete',
+      ui: null,
+      storage: { keep_history_days: 0, product_dedup_key: false, review_dedup_key: 42 },
+    };
+    const supported = {
+      server: expect.objectContaining({ secret: 'keep-secret' }),
+      crawl: DEFAULT_CONFIG.crawl,
+      debug: expect.objectContaining({ level: 'warn' }),
+      storage: { keep_history_days: 0 },
+    };
+    expect(sanitizeImportedConfig({ ...legacy, server: { secret: 'keep-secret' } })).toMatchObject(
+      supported
+    );
+    const validated = validateConfig(legacy);
+    const read = mergeWithDefaultConfig(legacy as unknown as Config);
+    for (const cfg of [validated, read]) {
+      expect(cfg).toMatchObject(supported);
+      expect(cfg).not.toHaveProperty('retry');
+      expect(cfg).not.toHaveProperty('ui');
+      expect(cfg.crawl).not.toHaveProperty('confirm_before_submit');
+      expect(cfg.storage).not.toHaveProperty('product_dedup_key');
+      expect(cfg.storage).not.toHaveProperty('review_dedup_key');
+    }
+  });
   it.each(invalid)(
     'rejects the same invalid value at paste/import/save boundaries: %j',
     (value) => {

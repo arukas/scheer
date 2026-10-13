@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Popup } from '../entrypoints/popup/popup';
-import { DEFAULT_CONFIG } from '@/shared/schema';
+import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
 vi.mock('@/shared/i18n', () => ({
   t: (key: string, value?: unknown) => (value === undefined ? key : `${key}:${String(value)}`),
@@ -263,4 +263,24 @@ it('does not apply a configuration read that arrives after a newer one', async (
   });
   expect(container.querySelector('.popup-badge')?.className).toContain('ready');
   expect(container.querySelector('.popup-badge')?.textContent).toBe('configured');
+});
+
+it('updates the displayed status and button when the platform is disabled and enabled', async () => {
+  const create = () =>
+    Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'createProduct'
+    )!;
+  await act(async () => {
+    cfg.platforms = Object.fromEntries(PLATFORM_KEYS.map((key) => [key, false])) as NonNullable<
+      typeof cfg.platforms
+    >;
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  expect(container.textContent).toContain('platformDisabled');
+  expect(create().disabled).toBe(true);
+  await act(async () => {
+    delete cfg.platforms;
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  expect(create().disabled).toBe(false);
 });

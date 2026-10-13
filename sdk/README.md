@@ -66,28 +66,24 @@ async function onConnectClick() {
 
 ### crawl（采集行为，v1 基本不用动）
 
-| 字段                    | 约束           |
-| ----------------------- | -------------- |
-| `product_mode`          | 仅 `"manual"`  |
-| `extract_reviews`       | 仅 `false`     |
-| `review_strategy`       | 仅 `"visible"` |
-| `review_max_pages`      | int，1–100     |
-| `confirm_before_submit` | boolean        |
+| 字段               | 约束           |
+| ------------------ | -------------- |
+| `product_mode`     | 仅 `"manual"`  |
+| `extract_reviews`  | 仅 `false`     |
+| `review_strategy`  | 仅 `"visible"` |
+| `review_max_pages` | int，1–100     |
 
-### debug / ui / retry / storage / platforms（本地偏好，一般不建议外部导入）
+评论尚不支持；`review_strategy` 和 `review_max_pages` 仅是 v2 占位，不影响 v1 行为。
 
-| 字段                                                     | 约束                                                                                                                                                             |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `debug.enabled` / `debug.persist`                        | boolean                                                                                                                                                          |
-| `debug.maxEntries`                                       | int，50–5000                                                                                                                                                     |
-| `debug.level`                                            | `"debug" \| "info" \| "warn" \| "error"`                                                                                                                         |
-| `ui.notify_success` / `ui.notify_failure`                | boolean                                                                                                                                                          |
-| `retry.max_attempts`                                     | int，0–10                                                                                                                                                        |
-| `retry.backoff_base_ms`                                  | int，0–60000                                                                                                                                                     |
-| `retry.retryable_status`                                 | int 数组，每项 100–599，≤20 个                                                                                                                                   |
-| `storage.keep_history_days`                              | int，0–3650                                                                                                                                                      |
-| `storage.product_dedup_key` / `storage.review_dedup_key` | string，≤128，非空                                                                                                                                               |
-| `platforms`                                              | object，key 限 `shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688`，value boolean；**整体替换**用户现有平台开关 |
+### debug / storage / platforms（本地偏好，一般不建议外部导入）
+
+| 字段                              | 约束                                                                                                                                                             |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `debug.enabled` / `debug.persist` | boolean                                                                                                                                                          |
+| `debug.maxEntries`                | int，50–5000                                                                                                                                                     |
+| `debug.level`                     | `"debug" \| "info" \| "warn" \| "error"`                                                                                                                         |
+| `storage.keep_history_days`       | int，0–3650                                                                                                                                                      |
+| `platforms`                       | object，key 限 `shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688`，value boolean；**整体替换**用户现有平台开关 |
 
 完整示例：
 
@@ -98,10 +94,14 @@ async function onConnectClick() {
     "secret": "sk-9f2c...",
     "timeout_ms": 30000
   },
-  "crawl": { "confirm_before_submit": true },
-  "ui": { "notify_success": true, "notify_failure": true }
+  "crawl": { "product_mode": "manual", "extract_reviews": false },
+  "storage": { "keep_history_days": 30 }
 }
 ```
+
+平台映射须完整提供全部 11 个平台；显式 `false` 同时阻止状态展示、采集和后台创建，未提供映射的旧配置全部可用。`keep_history_days=0` 表示不限留存。
+
+旧配置中的 `retry`、`ui.notify_*`、`crawl.confirm_before_submit`、`storage.product_dedup_key` / `review_dedup_key` 已退役，导入/读取会忽略，不会实现重试、通知开关、提交前确认或去重。旧完整配置的其余有效字段继续导入，已有日志/历史不清空；只含退役字段的提议没有可导入项。
 
 ## 行为约定（重要）
 

@@ -167,12 +167,13 @@ describe('integration', () => {
 
       expect(result.server?.base).toBe('https://api.example.com');
       expect(result.server?.headers).toEqual({ 'X-Foo': 'bar' });
-      expect(result.crawl?.confirm_before_submit).toBe(false);
+      expect(result.crawl).not.toHaveProperty('confirm_before_submit');
       expect(result.debug?.level).toBe('debug');
       expect(result.platforms).toEqual(
         Object.fromEntries(PLATFORM_KEYS.map((key) => [key, key !== 'amazon']))
       );
-      expect(result.retry?.retryable_status).toEqual([429, 500]);
+      expect(result).not.toHaveProperty('retry');
+      expect(result).not.toHaveProperty('ui');
       expect(result.storage?.keep_history_days).toBe(7);
     });
 
@@ -274,14 +275,6 @@ describe('integration', () => {
       );
       expectImportError(
         () => sanitizeImportedConfig({ debug: { level: 'verbose' } }),
-        'INVALID_FIELD'
-      );
-      expectImportError(
-        () => sanitizeImportedConfig({ retry: { retryable_status: [999] } }),
-        'INVALID_FIELD'
-      );
-      expectImportError(
-        () => sanitizeImportedConfig({ retry: { retryable_status: '500' } }),
         'INVALID_FIELD'
       );
     });
