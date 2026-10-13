@@ -112,4 +112,6 @@ steps:
 
 后台创建流程在 `tests/background.test.ts` 使用独立 storage 副本和 Chrome/fetch mock 验证：远端成功加本地 quota 错误仍返回成功及原 ID，Popup 显示历史警告；主请求失败加历史失败保留主错误；切换标签后历史仍归属开始时页面。创建请求不自动重试。
 
+Popup 在 `tests/popup.test.tsx` 使用 React DOM 和 tabs/storage/runtime mock 验证事件过滤与异步归属。只有当前标签的导航刷新页面；Token 在首次打开、正式配置变更和手动刷新时查询，查询失败显示未知。上述测试覆盖旧回复、创建结果保留和在途刷新合并，真实 Chrome 事件时序仍需在线验收。
+
 消息契约在 `tests/shared/messaging.test.ts` 验证。`onMessage` 按类型注册 handler，受理前同步检查类型和关键 payload，成功/同步异常/异步拒绝只通过 sendResponse 回复一次。未知或不归属的消息返回 false。`sendMessage`/`sendTabMessage` 的类型由请求推导，统一业务失败会抛错，调用页面必须 catch；原生 runtime 调试调用仍会看到 `{success:false,error}`。类型检查还包含禁止调用方指定响应类型及禁止 handler 返回错误类型的样例。

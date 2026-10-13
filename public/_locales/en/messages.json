@@ -34,6 +34,7 @@
   "logId": { "message": "Log ID: $1" },
   "createFailed": { "message": "Creation failed: $1" },
   "tokenValidity": { "message": "Token validity" },
+  "refreshTokenStatus": { "message": "Refresh token status" },
   "tokenChecking": { "message": "Checking…" },
   "tokenPermanent": { "message": "No expiry (permanent)" },
   "tokenExpiresInDays": { "message": "$1 ($2 days left)" },

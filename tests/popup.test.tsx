@@ -1,0 +1,266 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Popup } from '../entrypoints/popup/popup';
+import { DEFAULT_CONFIG } from '@/shared/schema';
+
+vi.mock('@/shared/i18n', () => ({
+  t: (key: string, value?: unknown) => (value === undefined ? key : `${key}:${String(value)}`),
+  localizeDocument: () => {},
+}));
+
+let updated: (tabId: number, changes: chrome.tabs.TabChangeInfo) => void;
+let activated: (info: chrome.tabs.TabActiveInfo) => void;
+let changed: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+let root: Root;
+let container: HTMLDivElement;
+let cfg = structuredClone(DEFAULT_CONFIG);
+let tab = { id: 1, windowId: 10, url: 'https://shop.example.test/a', status: 'complete' };
+const token = { expires_at: null, checked_at: '2026-10-13T00:00:00Z' };
+const page = (reason: string) => ({ url: tab.url, platform: 'shopify', canExtract: true, reason });
+const send = vi.fn<(message: { type: string }) => Promise<unknown>>();
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const count = (type: string) => send.mock.calls.filter(([message]) => message.type === type).length;
+
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  cfg = {
+    ...structuredClone(DEFAULT_CONFIG),
+    server: { ...DEFAULT_CONFIG.server, base: 'https://api.example.test', secret: 'placeholder' },
+  };
+  tab = { id: 1, windowId: 10, url: 'https://shop.example.test/a', status: 'complete' };
+  send.mockReset();
+  send.mockImplementation(async ({ type }) => {
+    if (type === 'GET_CONFIG') return structuredClone(cfg);
+    if (type === 'GET_PAGE_STATUS') return page('current');
+    if (type === 'GET_TOKEN_STATUS') return null;
+    if (type === 'REFRESH_TOKEN_STATUS') return { success: true, data: token };
+    if (type === 'CREATE_PRODUCT')
+      return { success: true, data: { product_id: 'product-1', log_id: 'log-1' } };
+    throw new Error(`Unhandled ${type}`);
+  });
+  vi.stubGlobal('chrome', {
+    runtime: { sendMessage: send },
+    permissions: { contains: vi.fn(async () => true), request: vi.fn(async () => true) },
+    tabs: {
+      query: vi.fn(async () => [tab]),
+      onUpdated: {
+        addListener: (callback: typeof updated) => {
+          updated = callback;
+        },
+        removeListener: vi.fn(),
+      },
+      onActivated: {
+        addListener: (callback: typeof activated) => {
+          activated = callback;
+        },
+        removeListener: vi.fn(),
+      },
+    },
+    storage: {
+      onChanged: {
+        addListener: (callback: typeof changed) => {
+          changed = callback;
+        },
+        removeListener: vi.fn(),
+      },
+    },
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root.render(<Popup />);
+  });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+it('ignores unrelated tab, title and icon events without clearing a creation result', async () => {
+  const create = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'createProduct'
+  )!;
+  await act(async () => {
+    create.click();
+  });
+  expect(container.textContent).toContain('product-1');
+  await act(async () => {
+    updated(2, { status: 'loading', url: 'https://other.test' });
+    updated(1, { title: 'New title' });
+    updated(1, { favIconUrl: 'https://icon.test/a' });
+    activated({ tabId: 2, windowId: 20 });
+  });
+  expect(count('GET_PAGE_STATUS')).toBe(1);
+  expect(count('REFRESH_TOKEN_STATUS')).toBe(1);
+  expect(container.textContent).toContain('product-1');
+});
+
+it('refreshes a current navigation without querying the backend again', async () => {
+  await act(async () => {
+    tab = { ...tab, url: 'https://shop.example.test/b', status: 'loading' };
+    updated(1, { url: tab.url, status: 'loading' });
+  });
+  expect(count('GET_PAGE_STATUS')).toBe(2);
+  expect(count('REFRESH_TOKEN_STATUS')).toBe(1);
+});
+
+it('ignores a page response from an earlier active tab', async () => {
+  const old = deferred<unknown>();
+  send.mockImplementation(async ({ type }) => (type === 'GET_PAGE_STATUS' ? old.promise : null));
+  await act(async () => {
+    tab = { ...tab, id: 2 };
+    activated({ tabId: 2, windowId: 10 });
+  });
+  send.mockImplementation(async ({ type }) =>
+    type === 'GET_PAGE_STATUS' ? page('latest-tab') : null
+  );
+  await act(async () => {
+    tab = { ...tab, id: 3 };
+    activated({ tabId: 3, windowId: 10 });
+  });
+  await act(async () => {
+    old.resolve(page('old-tab'));
+  });
+  expect(container.textContent).toContain('latest-tab');
+  expect(container.textContent).not.toContain('old-tab');
+});
+
+it('invalidates an old token response as soon as formal config changes', async () => {
+  const old = deferred<unknown>();
+  send.mockImplementation(async ({ type }) => {
+    if (type === 'GET_CONFIG') return structuredClone(cfg);
+    if (type === 'GET_TOKEN_STATUS') return null;
+    if (type === 'REFRESH_TOKEN_STATUS')
+      return cfg.server.secret === 'second'
+        ? old.promise
+        : {
+            success: true,
+            data: { expires_at: '2000-01-01T00:00:00Z', checked_at: token.checked_at },
+          };
+    return page('current');
+  });
+  await act(async () => {
+    cfg.server.secret = 'second';
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  await act(async () => {
+    cfg.server.secret = 'third';
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  expect(container.textContent).toContain('tokenExpiredOn');
+  await act(async () => {
+    old.resolve({ success: true, data: token });
+  });
+  expect(container.textContent).toContain('tokenExpiredOn');
+  expect(container.textContent).not.toContain('tokenPermanent');
+});
+
+it('shows unknown after a live query fails even if a permanent cache exists', async () => {
+  send.mockImplementation(async ({ type }) => {
+    if (type === 'GET_CONFIG') return structuredClone(cfg);
+    if (type === 'GET_TOKEN_STATUS') return token;
+    if (type === 'REFRESH_TOKEN_STATUS') throw new Error('network failed');
+    return page('current');
+  });
+  await act(async () => {
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  expect(container.textContent).not.toContain('tokenPermanent');
+  expect(container.textContent).toContain('unknown');
+});
+
+it('allows explicit refresh and coalesces clicks while the same token request is running', async () => {
+  const pending = deferred<unknown>();
+  send.mockImplementation(async ({ type }) =>
+    type === 'GET_TOKEN_STATUS' ? token : pending.promise
+  );
+  const refresh = container.querySelector<HTMLButtonElement>('button[title="refreshTokenStatus"]')!;
+  expect(refresh).not.toBeNull();
+  await act(async () => {
+    refresh.click();
+    refresh.click();
+  });
+  expect(count('REFRESH_TOKEN_STATUS')).toBe(2);
+  await act(async () => {
+    pending.resolve({ success: true, data: token });
+  });
+});
+
+it('keeps a creation response through loading completion on the same page', async () => {
+  await act(async () => {
+    tab = { ...tab, status: 'loading' };
+    updated(1, { status: 'loading' });
+  });
+  const pending = deferred<unknown>();
+  send.mockImplementation(async ({ type }) =>
+    type === 'CREATE_PRODUCT' ? pending.promise : page('current')
+  );
+  const create = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'createProduct'
+  )!;
+  await act(async () => {
+    create.click();
+  });
+  await act(async () => {
+    tab = { ...tab, status: 'complete' };
+    updated(1, { status: 'complete' });
+  });
+  await act(async () => {
+    pending.resolve({ success: true, data: { product_id: 'kept-product', log_id: 'log-1' } });
+  });
+  expect(container.textContent).toContain('kept-product');
+});
+
+it('does not show a creation response on a different page', async () => {
+  const pending = deferred<unknown>();
+  send.mockImplementation(async ({ type }) =>
+    type === 'CREATE_PRODUCT' ? pending.promise : page('current')
+  );
+  const create = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'createProduct'
+  )!;
+  await act(async () => {
+    create.click();
+  });
+  await act(async () => {
+    tab = { ...tab, id: 2 };
+    activated({ tabId: 2, windowId: 10 });
+  });
+  await act(async () => {
+    pending.resolve({ success: true, data: { product_id: 'previous-product', log_id: 'log-1' } });
+  });
+  expect(container.textContent).not.toContain('previous-product');
+});
+
+it('does not apply a configuration read that arrives after a newer one', async () => {
+  const old = deferred<unknown>();
+  let reads = 0;
+  send.mockImplementation(async ({ type }) => {
+    if (type === 'GET_CONFIG') return ++reads === 1 ? old.promise : structuredClone(cfg);
+    if (type === 'GET_TOKEN_STATUS') return null;
+    if (type === 'REFRESH_TOKEN_STATUS') return { success: true, data: token };
+    return page('current');
+  });
+  await act(async () => {
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  await act(async () => {
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+  await act(async () => {
+    old.resolve(structuredClone(DEFAULT_CONFIG));
+  });
+  expect(container.querySelector('.popup-badge')?.className).toContain('ready');
+  expect(container.querySelector('.popup-badge')?.textContent).toBe('configured');
+});

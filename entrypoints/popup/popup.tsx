@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
 import type { CreateProductResponse } from '../../src/shared/messaging';
 import type { Config, TokenStatus } from '../../src/shared/schema';
 import type { PageStatus } from '../../src/shared/platform';
-import { validateServerReady } from '../../src/shared/config';
+import { serverConfigKey, validateServerReady } from '../../src/shared/config';
 import { classifyTokenStatus } from '../../src/shared/token-status';
 import { localizeDocument, t } from '../../src/shared/i18n';
 import './style.css';
@@ -45,30 +45,148 @@ function getTokenView(state: TokenState): { text: string; className: string } {
     : { text, className: '' };
 }
 
-function Popup() {
+export function Popup() {
   const [status, setStatus] = useState<PageStatus | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const [hasHostPermission, setHasHostPermission] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState<CreateProductResponse | null>(null);
   const [tokenState, setTokenState] = useState<TokenState>('loading');
+  const pageGeneration = useRef(0);
+  const sourceGeneration = useRef(0);
+  const pageRefresh = useRef<() => Promise<void>>(async () => {});
+  const tokenRefresh = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    refresh();
+    let disposed = false;
+    let configGeneration = 0;
+    let tokenGeneration = 0;
+    let activeTab: chrome.tabs.Tab | undefined;
+    let currentConfig: Config | null = null;
+    let tokenInFlight: { key: string; promise: Promise<void> } | null = null;
 
-    // 用户切换标签页或当前页 URL 变化时刷新状态
-    const handleTabChange = () => {
-      // 清除上一次提交结果，避免跨页面残留
+    async function refreshPage() {
+      const generation = ++pageGeneration.current;
+      try {
+        const [tabs, permission] = await Promise.all([
+          chrome.tabs.query({ active: true, currentWindow: true }),
+          checkHostPermission(),
+        ]);
+        if (disposed || generation !== pageGeneration.current) return;
+        activeTab = tabs[0];
+        setHasHostPermission(permission);
+        const pageStatus = await sendMessage({ type: 'GET_PAGE_STATUS' });
+        if (!disposed && generation === pageGeneration.current) setStatus(pageStatus);
+      } catch (err) {
+        if (!disposed && generation === pageGeneration.current)
+          setStatus({ url: '', platform: null, canExtract: false, reason: String(err) });
+      }
+    }
+
+    async function refreshTokenStatus() {
+      if (!currentConfig || !isServerConfigReady(currentConfig)) {
+        setTokenState('unknown');
+        return;
+      }
+      const key = serverConfigKey(currentConfig.server);
+      if (tokenInFlight?.key === key) return tokenInFlight.promise;
+      const generation = ++tokenGeneration;
+      setTokenState('loading');
+      const isCurrent = () => !disposed && generation === tokenGeneration;
+      const promise = (async () => {
+        try {
+          const cached = await sendMessage({ type: 'GET_TOKEN_STATUS' });
+          if (!isCurrent()) return;
+          if (cached) setTokenState(cached);
+        } catch {
+          // 缓存读取失败仍可查询实时状态。
+        }
+        if (!isCurrent()) return;
+        try {
+          const result = await sendMessage({ type: 'REFRESH_TOKEN_STATUS' });
+          if (isCurrent()) setTokenState(result.success ? result.data : 'unknown');
+        } catch {
+          if (isCurrent()) setTokenState('unknown');
+        }
+      })();
+      tokenInFlight = { key, promise };
+      try {
+        await promise;
+      } finally {
+        if (tokenInFlight?.promise === promise) tokenInFlight = null;
+      }
+    }
+
+    async function refreshConfig(forceToken = false) {
+      const generation = ++configGeneration;
+      try {
+        const cfg = await sendMessage({ type: 'GET_CONFIG' });
+        if (disposed || generation !== configGeneration) return;
+        const changed =
+          !currentConfig || serverConfigKey(currentConfig.server) !== serverConfigKey(cfg.server);
+        currentConfig = cfg;
+        setConfig(cfg);
+        if (changed || forceToken) void refreshTokenStatus();
+      } catch {
+        if (!disposed && generation === configGeneration) {
+          currentConfig = null;
+          setConfig(null);
+          setTokenState('unknown');
+        }
+      }
+    }
+
+    const handleActivated = (info: chrome.tabs.TabActiveInfo) => {
+      if (activeTab?.windowId !== undefined && info.windowId !== activeTab.windowId) return;
+      if (info.tabId === activeTab?.id) return;
+      activeTab = { id: info.tabId, windowId: info.windowId } as chrome.tabs.Tab;
+      sourceGeneration.current++;
       setSubmitResult(null);
-      refresh();
+      setStatus(null);
+      void refreshPage();
+    };
+    const handleUpdated = (tabId: number, changes: chrome.tabs.TabChangeInfo) => {
+      if (tabId !== activeTab?.id) return;
+      const urlChanged = changes.url !== undefined && changes.url !== activeTab.url;
+      const loadingChanged =
+        (changes.status === 'loading' || changes.status === 'complete') &&
+        changes.status !== activeTab.status;
+      if (!urlChanged && !loadingChanged) return;
+      if (urlChanged || changes.status === 'loading') {
+        sourceGeneration.current++;
+        setSubmitResult(null);
+        setStatus(null);
+      }
+      activeTab = { ...activeTab, ...changes };
+      void refreshPage();
+    };
+    const handleConfigChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string
+    ) => {
+      if (area !== 'local' || !changes.config) return;
+      // 正式配置变更立即使旧回复失效，无需等 GET_CONFIG 完成。
+      tokenGeneration++;
+      tokenInFlight = null;
+      setTokenState('loading');
+      void refreshConfig(true);
     };
 
-    chrome.tabs.onActivated.addListener(handleTabChange);
-    chrome.tabs.onUpdated.addListener(handleTabChange);
+    pageRefresh.current = refreshPage;
+    tokenRefresh.current = refreshTokenStatus;
+    void refreshPage();
+    void refreshConfig();
+    chrome.tabs.onActivated.addListener(handleActivated);
+    chrome.tabs.onUpdated.addListener(handleUpdated);
+    chrome.storage.onChanged.addListener(handleConfigChanged);
 
     return () => {
-      chrome.tabs.onActivated.removeListener(handleTabChange);
-      chrome.tabs.onUpdated.removeListener(handleTabChange);
+      disposed = true;
+      pageGeneration.current++;
+      sourceGeneration.current++;
+      chrome.tabs.onActivated.removeListener(handleActivated);
+      chrome.tabs.onUpdated.removeListener(handleUpdated);
+      chrome.storage.onChanged.removeListener(handleConfigChanged);
     };
   }, []);
 
@@ -85,52 +203,10 @@ function Popup() {
       const granted = await chrome.permissions.request({ origins: ['https://*/*'] });
       if (granted) {
         setHasHostPermission(true);
-        await refresh();
+        await pageRefresh.current();
       }
     } catch (err) {
       console.error('申请权限失败', err);
-    }
-  }
-
-  async function refresh() {
-    try {
-      const [permission, pageStatus, cfg] = await Promise.all([
-        checkHostPermission(),
-        sendMessage({ type: 'GET_PAGE_STATUS' }),
-        sendMessage({ type: 'GET_CONFIG' }),
-      ]);
-      setHasHostPermission(permission);
-      setStatus(pageStatus);
-      setConfig(cfg);
-      void refreshTokenStatus(cfg);
-    } catch (err) {
-      setStatus({ url: '', platform: null, canExtract: false, reason: String(err) });
-      setTokenState('unknown');
-    }
-  }
-
-  /** 先读缓存的 Token 有效期状态，再向后端查询最新值 */
-  async function refreshTokenStatus(cfg: Config) {
-    if (!isServerConfigReady(cfg)) return;
-
-    try {
-      const cached = await sendMessage({ type: 'GET_TOKEN_STATUS' });
-      if (cached) setTokenState(cached);
-    } catch {
-      // 缓存读取失败时继续走实时查询
-    }
-
-    try {
-      const result = await sendMessage({
-        type: 'REFRESH_TOKEN_STATUS',
-      });
-      if (result.success) {
-        setTokenState(result.data);
-      } else {
-        setTokenState((prev) => (prev === 'loading' ? 'unknown' : prev));
-      }
-    } catch {
-      setTokenState((prev) => (prev === 'loading' ? 'unknown' : prev));
     }
   }
 
@@ -148,11 +224,16 @@ function Popup() {
     if (!configReady || !status?.canExtract) return;
     setSubmitting(true);
     setSubmitResult(null);
+    const generation = sourceGeneration.current;
     try {
       const result = await sendMessage({ type: 'CREATE_PRODUCT' });
-      setSubmitResult(result);
+      if (generation === sourceGeneration.current) setSubmitResult(result);
     } catch (err) {
-      setSubmitResult({ success: false, error: err instanceof Error ? err.message : String(err) });
+      if (generation === sourceGeneration.current)
+        setSubmitResult({
+          success: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
     } finally {
       setSubmitting(false);
     }
@@ -213,6 +294,15 @@ function Popup() {
       {configReady && (
         <section className="popup-section">
           <h2 className="popup-section-title">{t('remoteService')}</h2>
+          <button
+            className="popup-btn icon"
+            onClick={() => void tokenRefresh.current()}
+            title={t('refreshTokenStatus')}
+            aria-label={t('refreshTokenStatus')}
+            disabled={tokenState === 'loading'}
+          >
+            ↻
+          </button>
           <div className="popup-status">
             <div className="popup-row">
               <span className="popup-label">{t('tokenValidity')}</span>
@@ -260,5 +350,5 @@ function Popup() {
   );
 }
 
-const root = createRoot(document.getElementById('root')!);
-root.render(<Popup />);
+const container = document.getElementById('root');
+if (container) createRoot(container).render(<Popup />);

@@ -34,6 +34,7 @@
   "logId": { "message": "ID del registro: $1" },
   "createFailed": { "message": "Error al crear: $1" },
   "tokenValidity": { "message": "Validez del token" },
+  "refreshTokenStatus": { "message": "Actualizar estado del token" },
   "tokenChecking": { "message": "Comprobando…" },
   "tokenPermanent": { "message": "Sin caducidad (permanente)" },
   "tokenExpiresInDays": { "message": "$1 (quedan $2 días)" },

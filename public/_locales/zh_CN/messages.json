@@ -34,6 +34,7 @@
   "logId": { "message": "日志 ID：$1" },
   "createFailed": { "message": "创建失败：$1" },
   "tokenValidity": { "message": "Token 有效期" },
+  "refreshTokenStatus": { "message": "刷新 Token 状态" },
   "tokenChecking": { "message": "检测中…" },
   "tokenPermanent": { "message": "永久有效" },
   "tokenExpiresInDays": { "message": "$1（剩余 $2 天）" },
