@@ -191,9 +191,11 @@ async function fetchDescriptionHtml(
   doc: Document
 ): Promise<string | undefined> {
   if (!detailUrl) return undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
 
   try {
-    const res = await fetch(detailUrl, { credentials: 'omit' });
+    const res = await fetch(detailUrl, { credentials: 'omit', signal: controller.signal });
     if (!res.ok) {
       log.warn('详情请求失败', { detailUrl, status: res.status });
       return undefined;
@@ -210,8 +212,13 @@ async function fetchDescriptionHtml(
     return cleanDetailHtml(doc, content);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    log.warn('详情获取异常', { detailUrl, error });
+    log.warn(controller.signal.aborted ? '详情请求超时，保留基础商品信息' : '详情获取异常', {
+      detailUrl,
+      error,
+    });
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

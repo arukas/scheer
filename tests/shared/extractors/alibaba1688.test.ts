@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { extractAlibaba1688Product } from '@/shared/extractors/alibaba1688';
 
 vi.mock('@/shared/storage', () => ({
@@ -92,6 +92,10 @@ function mockDetailFetch(content?: string): Mock {
 }
 
 describe('extractAlibaba1688Product', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
   beforeEach(() => {
     mockDetailFetch('<div><img data-src="//cbu01.alicdn.com/img/ibank/detail1.jpg"/></div>');
   });
@@ -196,6 +200,49 @@ describe('extractAlibaba1688Product', () => {
         '<tr><th>适合季节</th><td>春秋,春季,秋季</td></tr>' +
         '</tbody></table>'
     );
+  });
+
+  it('aborts a stalled detail request at 10 seconds and preserves base data', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let signal: AbortSignal | undefined;
+    global.fetch = vi.fn(
+      (_url, options?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal = options?.signal ?? undefined;
+          signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('aborted', 'AbortError')),
+            { once: true }
+          );
+        })
+    );
+    const pending = extractAlibaba1688Product(
+      OFFER_URL,
+      createDocWithContext(buildContextScript())
+    );
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(signal?.aborted).not.toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    const { product } = await pending;
+    expect(product.title).toBe('女童裤子2026秋季新款儿童喇叭裤');
+    expect(product.description_html).toContain('<th>货号</th><td>D25233</td>');
+    expect(product.images).toHaveLength(2);
+    expect(product.variants).toHaveLength(2);
+    expect(product.variants[0].price).toBe('19.90');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('超时'),
+      expect.objectContaining({ detailUrl: DETAIL_URL })
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears the timeout after a successful detail fetch', async () => {
+    vi.useFakeTimers();
+    await extractAlibaba1688Product(OFFER_URL, createDocWithContext(buildContextScript()));
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('falls back to default variant with first tier price when skuInfoMap is empty', async () => {
