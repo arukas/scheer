@@ -1,12 +1,13 @@
 # 测试策略
 
-本文说明 Scheer 的测试框架、fixture 组织方式、抓取器回归测试写法，以及 CI 建议。
+本文说明 Scheer 的测试框架、内联样本约定、回归测试写法与持续检查。
 
 ## 测试框架
 
 - **单元测试**：Vitest。
-- **测试对象**：抓取器中的纯函数（平台识别、字段转换、数据清洗）。
-- **不测试**：Chrome 扩展 API、真实网络请求、真实浏览器 DOM。这些通过手动测试或 e2e 工具覆盖。
+- **测试对象**：抓取器、配置/Token/日志/历史、消息边界、后台创建与外部导入、Popup 事件和构建发布。
+- **环境**：页面测试使用 jsdom 和 React DOM；Chrome、fetch、S3 使用 mock。构建发布测试使用 Node 环境和临时本地产物。
+- **独立在线验收**：真实 Chrome 窗口/消息/Service Worker 生命周期、商品页、后端和 S3。单元测试与构建成功不能代替这些结果。
 
 ## 为什么抓取器适合单元测试
 
@@ -63,13 +64,11 @@ describe('shopify extractor', () => {
 });
 ```
 
-## MAIN world 桥的测试
+## 页面数据与外部导入的测试
 
-`shared/main-world.ts` 负责与页面 MAIN world 通信。测试时不需要真实浏览器：
+当前没有 `shared/main-world.ts` 或 XHR 拦截器。ShopBase/ShadowShop 等页面数据由 DOM script 文本解析，回归测试直接构造 DOM 和内联数据。
 
-- 模拟 `window` 对象与 `postMessage` / `CustomEvent`。
-- 模拟 `chrome.scripting.executeScript`。
-- 断言数据回传路径正确、异常超时处理正确。
+`tests/bridge.test.ts` 模拟网页与 bridge 消息；`tests/background.test.ts` 验证 pending 的后台所有权、忙碌/超时/关闭、窗口失败回滚和旧确认页隔离。确认时以最新正式配置计算预览，相关字段变化要求再次确认；这些 mock 不代表真实 Chrome 生命周期已验收。
 
 ## 新增平台的测试流程
 
@@ -77,27 +76,23 @@ describe('shopify extractor', () => {
 2. 运行测试：
 
    ```bash
-   pnpm test
+   npm run test
    ```
 
 3. 手动在真实商品页验证一次，确认内联样本与线上结构一致。
 
-## CI 建议
+## 统一检查与 CI
 
-在 `.github/workflows/ci.yml` 或等价 CI 中配置：
-
-```yaml
-steps:
-  - uses: actions/checkout@v4
-  - uses: pnpm/action-setup@v3
-  - run: pnpm install
-  - run: pnpm lint
-  - run: pnpm type-check
-  - run: pnpm test
-  - run: pnpm build
+```bash
+npm ci
+npm run check
 ```
 
-> 当前项目尚未配置 lint / type-check 脚本，后续按需添加；本文仅作为约定参考。
+`check` 依次运行 ESLint、TypeScript、全部单元测试、网站翻译检查和 Chrome 生产构建。类型范围包含 src、entrypoints、tests、scripts、wxt.config.ts 与 vitest.config.ts。网站翻译检查复用 `website/check-i18n.mjs`。
+
+`.github/workflows/check.yml` 在 push/pull_request 时使用 Node.js 24、npm ci 和同一个 check 入口。不配置发布凭据，普通检查与构建即使遇到旧 `S3_AUTO_UPLOAD=true` 也不会上传。
+
+`tests/scripts/` 验证环境加载优先级、普通构建不上传、显式发布只构建一次并传递本次产物，以及 ZIP 版本/目录逐文件校验。旧 ZIP 的 mtime 更新、同版本不同目录或校验后文件变化均不能造成错包；S3 调用使用 mock，真实发布需单独验收。
 
 ## 快照策略
 

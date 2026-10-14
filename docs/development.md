@@ -4,15 +4,15 @@
 
 ## 环境要求
 
-- **Node.js**：18.x 或更高（推荐 LTS）。
-- **包管理器**：pnpm 8+；如无，可用 `corepack enable` 启用。
+- **Node.js**：22.13 或更高，CI 使用 24。
+- **包管理器**：npm 11+；使用已提交的 `package-lock.json` 和 `npm ci`。
 - **浏览器**：Chrome 115+（MV3 完整支持）。
 - **操作系统**：macOS、Linux、Windows 均可。
 
 ## 安装依赖
 
 ```bash
-pnpm install
+npm ci
 ```
 
 ## 代码规范与格式化
@@ -21,25 +21,26 @@ pnpm install
 
 ```bash
 # 检查代码格式
-pnpm format:check
+npm run format:check
 
 # 自动格式化全部文件
-pnpm format
+npm run format
 
 # 检查 ESLint 规范
-pnpm lint
+npm run lint
 
 # 自动修复 ESLint 可修复的问题
-pnpm lint:fix
+npm run lint:fix
 
 # 类型检查
-pnpm type-check
+npm run type-check
 ```
 
 提交前建议依次运行：
 
 ```bash
-pnpm format:check && pnpm lint && pnpm type-check && pnpm test
+npm run format:check
+npm run check
 ```
 
 ## Git 提交钩子
@@ -47,10 +48,10 @@ pnpm format:check && pnpm lint && pnpm type-check && pnpm test
 项目已配置 `husky` + `lint-staged`，执行 `git commit` 时会自动：
 
 1. `lint-staged`：对暂存区文件运行 `prettier --check` 和 `eslint`
-2. `npm run type-check`：全仓库 TypeScript 类型检查
+2. `npm run type-check`：应用、测试、构建脚本及 WXT/Vitest 配置的 TypeScript 类型检查
 3. `npm run test`：运行全部单元测试
 
-如果任一检查失败，提交会被阻止。首次克隆后运行 `pnpm install` 会自动通过 `prepare` 脚本安装 husky hooks。
+如果任一检查失败，提交会被阻止。首次克隆后运行 `npm ci` 会自动通过 `prepare` 脚本安装 husky hooks。
 
 如想跳过钩子（不推荐），可加上 `--no-verify`：
 
@@ -61,7 +62,7 @@ git commit -m "..." --no-verify
 ## 本地开发
 
 ```bash
-pnpm dev
+npm run dev
 ```
 
 WXT 会启动开发服务器，自动生成 `manifest.json` 并输出到 `dist/chrome-mv3/`。开发模式下支持 HMR，修改 Popup / Options / Content Script 后通常无需重新加载扩展。
@@ -74,7 +75,7 @@ WXT 会启动开发服务器，自动生成 `manifest.json` 并输出到 `dist/c
 4. 选择本项目生成的 `dist/chrome-mv3/` 目录。
 5. 扩展图标出现在 Chrome 工具栏，点击可打开 Popup。
 
-> 如果 `dist/chrome-mv3/` 目录不存在，先执行 `pnpm dev` 或 `pnpm build`。
+> 如果 `dist/chrome-mv3/` 目录不存在，先执行 `npm run dev` 或 `npm run build`。
 
 ## 配置 Options
 
@@ -117,29 +118,29 @@ WXT 会启动开发服务器，自动生成 `manifest.json` 并输出到 `dist/c
 - 后端接口域名需要在 `manifest.json` 的 `host_permissions` 或运行时通过 `optional_host_permissions` 申请。
 - 如果返回 401/403，检查 Options 中的密钥是否正确、后端是否校验通过。
 
-### MAIN world 数据读不到
+### 页面数据读不到
 
-- ShopLine / ShopBase 等依赖 `window.__PRELOAD_STATE__` 或 `window.__INITIAL_STATE__`，需要在 MAIN world 注入读取脚本。
-- 确认 `chrome.scripting.executeScript({ world: 'MAIN' })` 已正确调用，且目标页没有 CSP 拦截内联脚本。
-- 查看 `docs/debugging.md` 中 MAIN world 调试章节。
+- ShopBase 从 DOM `script#__INITIAL_STATE__` 解析 JSON；ShadowShop 在 isolated world 读取不到页面全局对象时回退到内联 script 文本。检查对应节点是否存在且能解析。
+- ShopLine 请求 `/api/product/products.json?handle=...`，失败后回退 JSON-LD；检查同源接口响应和结构化价格。
+- 当前没有 MAIN world 桥或 XHR 拦截器；不要按旧设计寻找不存在的注入逻辑。详见 `docs/debugging.md`。
 
 ## 构建生产包
 
 ```bash
-# 生产构建
-pnpm build
+# 生产构建（仅目录）
+npm run build
 
-# 打包为 zip
-pnpm zip
+# 打包为 zip（已包含一次构建，无需先 build）
+npm run zip
 ```
 
-产物位于 `dist/chrome-mv3/`，`pnpm zip` 会生成 `dist/scheer-0.1.0-chrome.zip`，可直接分发给客户。生产构建会禁用 HMR 并进行代码压缩。
+产物位于 `dist/chrome-mv3/`，`npm run zip` 会生成 `dist/scheer-<version>-<git-hash>-<buildtime>-chrome.zip`，可直接分发给客户。生产构建会禁用 HMR 并进行代码压缩。
 
 ## 固定 Extension ID（外部配置导入）
 
 「外部配置导入」功能要求接入方配置稳定的 Extension ID。
 
-**商店渠道（正式）：扩展已上架 Chrome 应用商店，商店版本的 ID 由商店签名固定，同一条目更新版本 ID 不变，无需任何额外配置。** 接入方直接使用商店 ID（可从商店详情页 URL 看到：`.../detail/<id>`）。
+**商店渠道：商店版本的 ID 由商店签名固定，同一条目更新版本 ID 不变，无需额外配置。** 接入方直接使用商店 ID（可从商店详情页 URL 看到：`.../detail/<id>`）。
 
 **zip 私分发 / 开发渠道（可选）**：加载已解压扩展时 ID 默认由安装路径决定，换个目录就会变。如需固定，可通过 manifest `key` 注入：
 
@@ -159,7 +160,7 @@ openssl rsa -in scheer-extension-key.pem -pubout -outform DER | base64 | tr -d '
 SCHEER_EXTENSION_KEY=<上一步的 base64 输出>
 ```
 
-之后通过 `pnpm build` 构建的产物 manifest 会携带该 key，无论安装路径如何，Extension ID 都固定不变（`npm run build` 的包装脚本会加载 `.env.local`；直接跑 `wxt build` 时需自行导出该环境变量）。
+build、zip、build:upload、zip:upload 与 Firefox 构建共用同一环境加载顺序：进程环境变量优先，随后 `.env.local`、`.env`，在 WXT 配置求值前完成。WXT 配置也调用同一加载函数，直接运行 WXT 时同样就绪。Chrome manifest 会携带公钥 key，固定已解压版本的 Extension ID；Firefox 按原行为不包含 Chrome 专属 key 和 bridge 资源。
 
 注意：
 
@@ -173,13 +174,14 @@ SCHEER_EXTENSION_KEY=<上一步的 base64 输出>
 扩展暴露 `bridge.html` 供任意网站发起配置导入请求（协议见 `Chrome_Extension_Import_Integration_Guide.md`）。手工验收：
 
 1. 加载开发版扩展，在 `chrome://extensions` 卡片上复制 Extension ID。
-2. 启动 demo 页：`npx serve sdk`（或 `python3 -m http.server -d sdk 8000`）。
+2. 启动 demo 页，例如 `python3 -m http.server -d sdk 8000`。
 3. 打开 demo 页，填入 Extension ID 与待导入 JSON，点击"发起导入请求"。
-4. 扩展应弹出确认窗口：核对来源 origin、字段变更（`server.secret`/`server.headers` 掩码）；确认后配置写入，取消则不生效。
+4. 扩展应弹出确认窗口：核对来源 origin、最终请求目标和字段变更（`server.secret`/`server.headers` 掩码）；确认后后台重新校验并写入，取消则不生效。
+5. 窗口 URL 只含扩展生成的 generation，不含配置或密钥。申请期间第二个请求返回 IMPORT_BUSY；超过 5 分钟失效。正式配置变化会刷新相关预览并要求再次确认，无关的新设置应保留。
 
 ## 上传产物到 S3 / OSS
 
-扩展支持构建或打包后自动上传到 S3 兼容的对象存储（阿里云 OSS、AWS S3、MinIO 等）。
+通过显式发布命令上传到 S3 兼容对象存储（阿里云 OSS、AWS S3、MinIO 等）。普通 build、zip、check 始终不上传，旧 `S3_AUTO_UPLOAD` 环境变量不再生效。
 
 ### 配置凭证
 
@@ -205,15 +207,20 @@ cp .env.example .env.local
 ### 执行上传
 
 ```bash
-# 先 zip 再上传
-pnpm zip:upload
+# 构建一次、打包并上传本次产物
+npm run build:upload
 
-# 完整流程：build + zip + upload
-pnpm build:upload
+# 兼容入口，执行相同流程
+npm run zip:upload
 
-# 仅上传（dist 下已有 zip）
-pnpm upload
+# 仅上传：将示例文件名替换为本次构建输出的明确路径
+npm run upload -- "dist/scheer-0.3.0-abcdef0-20261014-1200-chrome.zip"
+
+# 开启 S3_UPLOAD_DIR 时还必须明确传入对应目录
+S3_UPLOAD_DIR=true npm run upload -- "dist/scheer-0.3.0-abcdef0-20261014-1200-chrome.zip" dist/chrome-mv3
 ```
+
+发布入口先保存按上述优先级读取的 S3 配置快照，避免 WXT 二次加载环境改掉显式空串；再通过 zip 完成 hook 获取本次扩展 ZIP 和目录，不扫描旧包或按修改时间选包。任何上传前先读取 ZIP 内 manifest，校验 version 等于当前 package.json 且为 MV3；若上传目录，文件列表与每个文件字节必须与 ZIP 一致，失败时不发送网络请求。上传使用已校验的字节，避免校验后文件变化。
 
 上传后的 key 规则：
 
@@ -236,29 +243,9 @@ S3_FORCE_PATH_STYLE=true
 S3_ENDPOINT=http://localhost:9000
 ```
 
-### 构建后自动上传并返回访问链接
+### 发布后返回访问链接
 
-设置 `S3_AUTO_UPLOAD=true` 后，执行 `pnpm build` 会在构建完成后自动 zip 并上传：
-
-```bash
-S3_AUTO_UPLOAD=true pnpm build
-```
-
-如需在构建日志中打印公开访问链接，同时配置 `S3_PUBLIC_URL`：
-
-```bash
-S3_AUTO_UPLOAD=true \
-S3_PUBLIC_URL=https://cdn.example.com \
-pnpm build
-```
-
-控制台输出示例：
-
-```text
-构建并上传完成：
-  key: scheer/0.1.0/scheer-0.1.0-57d473b-20260705-120136-chrome.zip
-  url: https://cdn.example.com/scheer/0.1.0/scheer-0.1.0-57d473b-20260705-120136-chrome.zip
-```
+配置 `S3_PUBLIC_URL=https://cdn.example.com` 后，显式发布命令会打印已上传 object key 和公开链接。不配置时只打印 key。
 
 `S3_PUBLIC_URL` 常见填写方式：
 
@@ -279,7 +266,7 @@ pnpm build
 
 ```bash
 # 命令行传入
-VITE_SHOW_DEBUG_SETTINGS=true pnpm build
+VITE_SHOW_DEBUG_SETTINGS=true npm run build
 
 # 或在项目根目录创建 .env.local
 # VITE_SHOW_DEBUG_SETTINGS=true

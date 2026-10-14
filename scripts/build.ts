@@ -1,50 +1,53 @@
-/**
- * 构建包装脚本。
- *
- * 默认行为与 `wxt build` 一致。
- * 当环境变量 S3_AUTO_UPLOAD=true 时，构建完成后会自动 zip 并上传产物到 S3/OSS，
- * 最后打印公开访问链接（需配置 S3_PUBLIC_URL）。
- */
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadBuildEnv } from './env.js';
 
-import dotenv from 'dotenv';
-dotenv.config({ path: '.env.local' });
-dotenv.config();
+export async function runBuild(action = 'build', browser = 'chrome'): Promise<void> {
+  if (!['build', 'zip', 'publish'].includes(action) || !['chrome', 'firefox'].includes(browser)) {
+    throw new Error('用法：build.ts [build|zip|publish] [chrome|firefox]');
+  }
+  if (action === 'publish' && browser !== 'chrome') {
+    throw new Error('发布仅支持 Chrome 产物');
+  }
 
-import { execSync } from 'node:child_process';
-import { uploadArtifacts } from './upload.js';
-
-function parseBoolean(value: string | undefined): boolean {
-  if (value === undefined || value === '') return false;
-  return value.toLowerCase() === 'true' || value === '1';
-}
-
-function run(command: string): void {
-  console.log(`\n> ${command}`);
-  execSync(command, { stdio: 'inherit' });
-}
-
-async function main() {
-  run('wxt build');
-
-  const autoUpload = parseBoolean(process.env.S3_AUTO_UPLOAD);
-  if (!autoUpload) {
-    console.log('\n构建完成。未开启 S3_AUTO_UPLOAD，跳过上传。');
+  // WXT 在读取项目配置后才加载环境，必须先准备 manifest key。
+  loadBuildEnv();
+  const publisher = action === 'publish' ? await import('./upload.js') : undefined;
+  // WXT 二次加载环境可能覆盖显式空串，发布使用构建前的配置快照。
+  const uploadConfig = publisher?.loadConfig();
+  const { build, zip } = await import('wxt');
+  if (action === 'build') {
+    await build({ browser });
     return;
   }
 
-  run('wxt zip');
-  const results = await uploadArtifacts();
+  let artifact: { zipPath: string; dirPath: string } | undefined;
+  await zip({
+    browser,
+    hooks: {
+      'zip:extension:done': (wxt, zipPath) => {
+        artifact = { zipPath, dirPath: wxt.config.outDir };
+      },
+    },
+  });
 
-  console.log('\n构建并上传完成：');
-  for (const result of results) {
-    console.log(`  key: ${result.key}`);
-    if (result.publicUrl) {
-      console.log(`  url: ${result.publicUrl}`);
+  if (publisher) {
+    if (!artifact) throw new Error('本次构建未生成扩展 ZIP');
+    const results = await publisher.uploadArtifacts(
+      artifact.zipPath,
+      artifact.dirPath,
+      uploadConfig
+    );
+    for (const result of results) {
+      console.log(`  key: ${result.key}`);
+      if (result.publicUrl) console.log(`  url: ${result.publicUrl}`);
     }
   }
 }
 
-main().catch((err) => {
-  console.error('\n构建失败：', err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runBuild(process.argv[2], process.argv[3]).catch((err: unknown) => {
+    console.error('构建失败：', err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  });
+}

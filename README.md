@@ -25,19 +25,19 @@ Scheer 是一款面向多平台商品采集的 Chrome 扩展（Manifest V3）。
 
 ## 支持平台
 
-| 平台            | 商品采集 | 说明                                            |
-| --------------- | :------: | ----------------------------------------------- |
-| Shopify         |    ✅    | `/products/<handle>.json` 结构化数据            |
-| NewShop / WShop |    ✅    | `/api/store/products/<handle>` 接口             |
-| ShopBase        |    ✅    | `window.__INITIAL_STATE__` 页面注水数据         |
-| ShopLine        |    ✅    | `window.__PRELOAD_STATE__.product` 页面注水数据 |
-| XShopPy         |    ✅    | POST `/buyer/product/pop-detail` 接口           |
-| ShopLazza       |    ✅    | API + DOM 混合采集                              |
-| TikTok Shop     |    ✅    | `__MODERN_ROUTER_DATA__` 页面内嵌 JSON          |
-| Amazon          |    ✅    | 商品 DOM + `twister-js-init-dpx-data`           |
-| WordPress       |    ✅    | JSON-LD Product 结构化数据                      |
-| ShadowShop      |    ✅    | `window.__INITIAL_STATE__` 页面注水数据         |
-| 1688            |    ✅    | `window.context` 页面注水对象                   |
+| 平台            | 商品采集 | 说明                                         |
+| --------------- | :------: | -------------------------------------------- |
+| Shopify         |    ✅    | `/products/<handle>.json` 结构化数据         |
+| NewShop / WShop |    ✅    | `/api/store/products/<handle>` 接口          |
+| ShopBase        |    ✅    | `script#__INITIAL_STATE__` 内嵌 JSON         |
+| ShopLine        |    ✅    | `/api/product/products.json?handle=...` 接口 |
+| XShopPy         |    ✅    | POST `/buyer/product/pop-detail` 接口        |
+| ShopLazza       |    ✅    | API + DOM 混合采集                           |
+| TikTok Shop     |    ✅    | `__MODERN_ROUTER_DATA__` 页面内嵌 JSON       |
+| Amazon          |    ✅    | 商品 DOM + `twister-js-init-dpx-data`        |
+| WordPress       |    ✅    | JSON-LD Product 结构化数据                   |
+| ShadowShop      |    ✅    | 内联 script 中的 `window.__INITIAL_STATE__`  |
+| 1688            |    ✅    | `window.context` 页面注水对象                |
 
 > 评论采集、批量自动采集、列表页采集等将后续版本支持。
 
@@ -56,18 +56,18 @@ Scheer 是一款面向多平台商品采集的 Chrome 扩展（Manifest V3）。
 
 ### 环境要求
 
-- Node.js 18+
-- pnpm 8+（或 npm / yarn）
+- Node.js 22.13+（CI 使用 Node.js 24）
+- npm 11+，以 `package-lock.json` 锁定依赖
 - Chrome 115+
 
 ### 本地开发
 
 ```bash
 # 安装依赖
-pnpm install
+npm ci
 
 # 启动开发服务器（WXT HMR）
-pnpm dev
+npm run dev
 ```
 
 ### 加载扩展到 Chrome
@@ -75,7 +75,7 @@ pnpm dev
 1. 打开 Chrome，进入 `chrome://extensions/`。
 2. 开启右上角"开发者模式"。
 3. 点击"加载已解压的扩展程序"。
-4. 选择项目根目录下的 `.output/chrome-mv3/`（开发构建）或 `dist/chrome-mv3/`（生产构建）文件夹。
+4. 选择项目根目录下的 `dist/chrome-mv3/`（开发与生产构建）文件夹。
 5. 扩展图标出现在工具栏，点击 Options 配置后端接口。
 
 ### 配置后端
@@ -92,14 +92,16 @@ pnpm dev
 ### 构建
 
 ```bash
-# 开发构建（输出到 .output/chrome-mv3/）
-pnpm build
+# Chrome 生产构建（仅输出目录）
+npm run build
 
-# 生产 zip 包
-pnpm zip
+# Chrome 生产 zip 包（包含一次构建）
+npm run zip
 ```
 
-生产产物输出到 `dist/chrome-mv3/`，zip 包输出到 `dist/scheer-<version>-chrome.zip`。
+生产产物输出到 `dist/chrome-mv3/`，ZIP 输出到 `dist/scheer-<version>-<git-hash>-<buildtime>-chrome.zip`。所有入口在读取 WXT 配置前加载 `.env.local`、`.env`，命令行环境变量优先。
+
+`npm run check` 串行运行 lint、应用/测试/构建脚本及配置的类型检查、单元测试、网站翻译检查和 Chrome 构建。普通 build/zip/check 始终不上传；发布用 `npm run build:upload`（`zip:upload` 为同一流程的兼容入口），只构建一次。单独上传必须明确传入本次 ZIP 路径，见 [`docs/development.md`](docs/development.md#上传产物到-s3--oss)。
 
 ## 后端接口约定
 
@@ -284,9 +286,12 @@ scheer/
 │   ├── background.ts     # Service Worker
 │   ├── content.ts        # Content Script（平台识别 + 抓取器入口）
 │   ├── popup/            # 弹窗 UI
-│   └── options/          # 配置页 UI
+│   ├── options/          # 配置页 UI
+│   ├── bridge/           # 外部网页提出配置导入请求
+│   └── import/           # 扩展确认页，后台保存与校验 pending
 ├── src/
 │   └── shared/           # 类型定义、storage、logger、messaging、platform、api
+├── scripts/              # 环境加载、构建与显式发布
 ├── tests/                # Vitest 测试
 ├── docs/                 # 设计文档与开发指南
 ├── wxt.config.ts
@@ -300,24 +305,27 @@ scheer/
 - [`docs/design.md`](docs/design.md)：产品目标、架构、数据模型、字段映射、MV3 约束、安全与分发。
 - [`docs/development.md`](docs/development.md)：环境搭建、本地运行、扩展加载、常见问题。
 - [`docs/testing.md`](docs/testing.md)：测试框架、fixture 约定、回归测试写法。
-- [`docs/debugging.md`](docs/debugging.md)：Popup / Content Script / Service Worker / MAIN world 调试技巧。
+- [`docs/debugging.md`](docs/debugging.md)：Popup / Content Script / Service Worker 与页面数据调试技巧。
 - [`docs/contributing.md`](docs/contributing.md)：新增平台抓取器、字段映射 checklist、提交前自检。
 - [`docs/platform-matrix.md`](docs/platform-matrix.md)：平台支持状态速查。
 
 ## 开发与测试
 
 ```bash
+# 完整检查（不会上传）
+npm run check
+
 # 类型检查
-pnpm type-check
+npm run type-check
 
 # 运行测试
-pnpm test
+npm run test
 
 # 代码检查
-pnpm lint
+npm run lint
 
 # 格式化
-pnpm format
+npm run format
 ```
 
 ## 安全与合规

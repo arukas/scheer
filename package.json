@@ -7,12 +7,14 @@
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
-    "build": "tsx scripts/build.ts",
-    "build:firefox": "wxt build -b firefox",
-    "zip": "wxt zip",
-    "upload": "tsx scripts/upload.ts",
-    "build:upload": "wxt build && wxt zip && npm run upload",
-    "zip:upload": "wxt zip && npm run upload",
+    "build": "node --import tsx scripts/build.ts build",
+    "build:firefox": "node --import tsx scripts/build.ts build firefox",
+    "zip": "node --import tsx scripts/build.ts zip",
+    "upload": "node --import tsx scripts/upload.ts",
+    "build:upload": "node --import tsx scripts/build.ts publish",
+    "zip:upload": "node --import tsx scripts/build.ts publish",
+    "check": "npm run lint && npm run type-check && npm test && npm run check:i18n && npm run build",
+    "check:i18n": "node website/check-i18n.mjs",
     "compile": "tsc --noEmit",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
@@ -24,7 +26,6 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "jszip": "^3.10.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -32,6 +33,7 @@
     "@aws-sdk/client-s3": "^3.1079.0",
     "@eslint/js": "^10.0.1",
     "@types/chrome": "^0.0.268",
+    "@types/node": "^26.0.0",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
@@ -41,6 +43,7 @@
     "eslint-config-prettier": "^10.1.8",
     "husky": "^9.1.7",
     "jsdom": "^24.1.0",
+    "jszip": "^3.10.1",
     "lint-staged": "^17.0.8",
     "prettier": "^3.8.4",
     "tsx": "^4.22.4",
@@ -54,5 +57,9 @@
     "*.{ts,tsx,js,jsx,json,css,md}": "prettier --check",
     "*.{ts,tsx}": "eslint"
   },
-  "packageManager": "pnpm@8.15.0"
+  "engines": {
+    "node": ">=22.13.0",
+    "npm": ">=11"
+  },
+  "packageManager": "npm@11.20.0"
 }

@@ -8,19 +8,18 @@
  * - S3_ACCESS_KEY_ID: 必填
  * - S3_SECRET_ACCESS_KEY: 必填
  * - S3_PATH_PREFIX: 可选，默认 scheer
- * - S3_UPLOAD_DIR: 可选，是否同时上传 dist/chrome-mv3/，true/false，默认 false
+ * - S3_UPLOAD_DIR: 可选，是否同时上传指定目录，true/false，默认 false
  * - S3_FORCE_PATH_STYLE: 可选，MinIO 等需要，true/false，默认 false
  * - S3_PUBLIC_URL: 可选，用于生成公开访问链接，如 https://cdn.example.com
  */
 
-import dotenv from 'dotenv';
-dotenv.config({ path: '.env.local' });
-dotenv.config();
-
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { createReadStream, readdirSync, statSync } from 'node:fs';
-import { join, relative, extname } from 'node:path';
+import JSZip from 'jszip';
+import { readdirSync } from 'node:fs';
+import { basename, join, relative, extname, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { loadBuildEnv } from './env.js';
 
 export interface UploadConfig {
   endpoint: string;
@@ -79,23 +78,13 @@ function createS3Client(config: UploadConfig): S3Client {
   });
 }
 
-export function findLatestZip(distDir: string): string | null {
-  const entries = readdirSync(distDir, { withFileTypes: true });
-  const zips = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('-chrome.zip'))
-    .map((entry) => {
-      const path = join(distDir, entry.name);
-      return { path, name: entry.name, mtime: statSync(path).mtimeMs };
-    })
-    .sort((a, b) => b.mtime - a.mtime);
-
-  return zips[0]?.path ?? null;
-}
-
 export async function getVersion(): Promise<string> {
   const pkgPath = join(process.cwd(), 'package.json');
   const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as { version: string };
-  return pkg.version ?? '0.0.0';
+  if (typeof pkg.version !== 'string' || !pkg.version) {
+    throw new Error('package.json 缺少有效版本号');
+  }
+  return pkg.version;
 }
 
 export function normalizePrefix(prefix: string): string {
@@ -136,9 +125,9 @@ async function uploadFile(
   client: S3Client,
   bucket: string,
   key: string,
-  filePath: string
+  filePath: string,
+  body: Buffer
 ): Promise<void> {
-  const body = createReadStream(filePath);
   const contentType = getContentType(filePath);
 
   await client.send(
@@ -151,60 +140,66 @@ async function uploadFile(
   );
 }
 
-async function uploadDirectory(
-  client: S3Client,
-  bucket: string,
-  prefix: string,
-  version: string,
-  dirPath: string
-): Promise<UploadResult[]> {
-  const results: UploadResult[] = [];
-  const normalizedPrefix = normalizePrefix(prefix);
-
-  function walk(currentPath: string): string[] {
-    const result: string[] = [];
-    const entries = readdirSync(currentPath, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = join(currentPath, entry.name);
-      if (entry.isDirectory()) {
-        result.push(...walk(fullPath));
-      } else {
-        result.push(fullPath);
-      }
-    }
-    return result;
-  }
-
-  const files = walk(dirPath);
-  for (const filePath of files) {
-    const relativePath = relative(dirPath, filePath);
-    const key = normalizedPrefix
-      ? `${normalizedPrefix}/${version}/chrome-mv3/${relativePath}`
-      : `${version}/chrome-mv3/${relativePath}`;
-    await uploadFile(client, bucket, key, filePath);
-    results.push({ key, filePath });
-  }
-
-  return results;
+function walkFiles(dirPath: string): string[] {
+  return readdirSync(dirPath, { withFileTypes: true }).flatMap((entry) => {
+    const filePath = join(dirPath, entry.name);
+    if (entry.isDirectory()) return walkFiles(filePath);
+    if (entry.isFile()) return [filePath];
+    throw new Error(`产物目录包含非普通文件：${filePath}`);
+  });
 }
 
-export async function uploadArtifacts(config?: UploadConfig): Promise<UploadResult[]> {
-  const resolvedConfig = config ?? loadConfig();
-  const client = createS3Client(resolvedConfig);
+export async function uploadArtifacts(
+  zipPath: string,
+  dirPath?: string,
+  config?: UploadConfig
+): Promise<UploadResult[]> {
+  if (!zipPath) throw new Error('请明确指定本次构建的 ZIP 路径');
   const version = await getVersion();
-
-  const results: UploadResult[] = [];
-  const distDir = join(process.cwd(), 'dist');
-  const zipPath = findLatestZip(distDir);
-  if (!zipPath) {
-    throw new Error(`在 ${distDir} 下未找到 *-chrome.zip 文件，请先运行 npm run zip`);
+  const zipBody = await readFile(zipPath);
+  const archive = await JSZip.loadAsync(zipBody, { checkCRC32: true });
+  const manifestFile = archive.file('manifest.json');
+  if (!manifestFile) throw new Error('ZIP 缺少 manifest.json');
+  const manifest: unknown = JSON.parse(await manifestFile.async('string'));
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    !('version' in manifest) ||
+    manifest.version !== version
+  ) {
+    throw new Error(`ZIP manifest 版本与当前 package.json（${version}）不一致`);
+  }
+  if (!('manifest_version' in manifest) || manifest.manifest_version !== 3) {
+    throw new Error('上传仅支持 Chrome MV3 产物');
   }
 
-  const zipName = zipPath.split('/').pop()!;
+  const resolvedConfig = config ?? loadConfig();
+  const directoryFiles: { filePath: string; relativePath: string; body: Buffer }[] = [];
+  if (resolvedConfig.uploadDir) {
+    if (!dirPath) throw new Error('S3_UPLOAD_DIR=true 时必须指定与 ZIP 对应的产物目录');
+    const files = walkFiles(dirPath);
+    if (files.length !== Object.values(archive.files).filter((file) => !file.dir).length) {
+      throw new Error('产物目录与 ZIP 文件列表不一致');
+    }
+    for (const filePath of files) {
+      const relativePath = relative(dirPath, filePath).replaceAll('\\', '/');
+      const zipFile = archive.file(relativePath);
+      const body = await readFile(filePath);
+      if (!zipFile || !body.equals(await zipFile.async('nodebuffer'))) {
+        throw new Error(`产物目录与 ZIP 内容不一致：${relativePath}`);
+      }
+      directoryFiles.push({ filePath, relativePath, body });
+    }
+  }
+
+  // 所有产物校验完成后再创建客户端，上传已经校验的字节，避免文件变更造成错包。
+  const client = createS3Client(resolvedConfig);
+  const results: UploadResult[] = [];
+  const zipName = basename(zipPath);
   const zipKey = buildObjectKey(resolvedConfig.prefix, version, zipName);
 
   console.log(`上传 zip: ${zipPath} -> s3://${resolvedConfig.bucket}/${zipKey}`);
-  await uploadFile(client, resolvedConfig.bucket, zipKey, zipPath);
+  await uploadFile(client, resolvedConfig.bucket, zipKey, zipPath, zipBody);
   results.push({
     key: zipKey,
     filePath: zipPath,
@@ -213,27 +208,23 @@ export async function uploadArtifacts(config?: UploadConfig): Promise<UploadResu
   console.log('✓ zip 上传完成');
 
   if (resolvedConfig.uploadDir) {
-    const dirPath = join(distDir, 'chrome-mv3');
     console.log(`上传目录: ${dirPath}`);
-    const dirResults = await uploadDirectory(
-      client,
-      resolvedConfig.bucket,
-      resolvedConfig.prefix,
-      version,
-      dirPath
-    );
-    for (const result of dirResults) {
-      result.publicUrl = buildPublicUrl(resolvedConfig.publicUrl, result.key);
+    for (const { filePath, relativePath, body } of directoryFiles) {
+      const key = buildObjectKey(resolvedConfig.prefix, version, `chrome-mv3/${relativePath}`);
+      await uploadFile(client, resolvedConfig.bucket, key, filePath, body);
+      results.push({ key, filePath, publicUrl: buildPublicUrl(resolvedConfig.publicUrl, key) });
     }
-    results.push(...dirResults);
-    console.log(`✓ 目录上传完成，共 ${dirResults.length} 个文件`);
+    console.log(`✓ 目录上传完成，共 ${directoryFiles.length} 个文件`);
   }
 
   return results;
 }
 
 async function main() {
-  const results = await uploadArtifacts();
+  loadBuildEnv();
+  const zipPath = process.argv[2];
+  if (!zipPath) throw new Error('用法：npm run upload -- <ZIP 路径> [产物目录]');
+  const results = await uploadArtifacts(zipPath, process.argv[3]);
 
   console.log('\n上传结果：');
   for (const result of results) {
@@ -244,9 +235,9 @@ async function main() {
   }
 }
 
-if (process.argv[1]?.endsWith('upload.ts')) {
-  main().catch((err) => {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err: unknown) => {
     console.error('上传失败：', err instanceof Error ? err.message : String(err));
-    process.exit(1);
+    process.exitCode = 1;
   });
 }

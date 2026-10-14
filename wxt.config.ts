@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { defineConfig } from 'wxt';
 import viteTsconfigPaths from 'vite-tsconfig-paths';
+import { loadBuildEnv } from './scripts/env';
+
+loadBuildEnv();
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf8')) as { version: string };
 
@@ -30,7 +33,7 @@ const baseVersion = pkg.version;
 const versionName = `${baseVersion}-${getGitHash()}-${formatBuildTime()}`;
 
 // 固定 Extension ID 用的 manifest key（公钥 base64，见 docs/development.md）。
-// 通过环境变量注入（npm run build 会加载 .env.local）；未配置时保持现状构建，ID 不固定。
+// 各构建入口在配置求值前加载 .env.local、.env；未配置时 ID 不固定。
 const extensionKey = process.env.SCHEER_EXTENSION_KEY;
 
 // See https://wxt.dev/api/config.html

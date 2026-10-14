@@ -9,7 +9,7 @@
 - 工作区：`/Users/Hakuryu/Workspace/code/scheer`。
 - 审查基线：`dev`，提交 `9fafb40dc823156fee006bc96f5a49ee02cc29ac`。
 - 修复目标：关闭已发现的安全、数据正确性和并发问题，并调整直接阻碍修复与测试的职责边界。
-- 本次只新增执行文档，尚未修改业务代码。下列 R01–R15 分别对应上一份审查意见的第 1–15 项。
+- 初始审查只新增执行文档；后续修复进度与验证结果见状态表和执行记录。R01–R15 分别对应上一份审查意见的第 1–15 项。
 - 审查时已有未跟踪文件 `1688-comparison-report.md`。后续修复应保留它及其他用户改动。
 
 代码链接指向审查时的绝对路径，行号用于定位基线。执行时重新搜索函数和调用方，不依赖旧行号。项目移动后按文件名和原有目录结构寻找。
@@ -63,7 +63,7 @@ P1 表示优先处理的安全或数据错误，P2 表示随后处理的可靠�
 | R11 | P2     | 1688 详情请求超时与降级        | 第三批；独立                 | 已修复，在线验收待完成 |
 | R13 | P2     | 配置能力与实际行为一致         | 第三批；依赖 R07             | 已修复，在线验收待完成 |
 | R14 | P2     | 删除死代码、合并确定相同的工具 | 第四批；行为修复稳定后       | 已修复，在线验收待完成 |
-| R15 | P2     | 统一构建与发布产物、补工程验证 | 测试随任务补；发布调整在最后 | 待修复                 |
+| R15 | P2     | 统一构建与发布产物、补工程验证 | 测试随任务补；发布调整在最后 | 已修复，在线验收待完成 |
 
 独立任务可以分别完成，不要求整批一次落地。每次只修改当前任务必须触达的文件；R14 不应混入安全修复。
 
@@ -385,21 +385,13 @@ P1 表示优先处理的安全或数据错误，P2 表示随后处理的可靠�
 
 ### 完整本地检查
 
-以下为当前仓库可用命令，在仓库根目录运行。R15 落地后以新的统一 check 为准。
+R15 已统一工程入口，在仓库根目录运行：
 
 ```sh
-rtk npm run lint
-rtk npm run type-check
-rtk npm run test
-rtk proxy node website/check-i18n.mjs
-rtk proxy env S3_AUTO_UPLOAD=false npm run build
+rtk npm run check
 ```
 
-如果标准构建仍因沙箱中的 tsx IPC socket 失败，可使用本次已验证的等效入口：
-
-```sh
-rtk proxy env S3_AUTO_UPLOAD=false node --import tsx -e "process.env.PATH = process.cwd() + '/node_modules/.bin:' + process.env.PATH; import('./scripts/build.ts')"
-```
+此命令包含 lint、应用/测试/脚本/WXT 与 Vitest 配置类型、全部测试、网站翻译和 Chrome 生产构建；普通 check/build/zip 始终不上传。构建使用 `node --import tsx`，不再依赖 tsx CLI 的 IPC socket。发布必须显式调用 `build:upload` / `zip:upload`；本轮仅验证 mock S3，真实上传单独验收。
 
 构建成功只证明可产出扩展，不代表真实 Chrome 消息、权限、窗口、页面选择器和后端契约已经验证。不要为 Markdown-only 更新重复跑整套业务检查。
 
@@ -555,3 +547,14 @@ rtk proxy env S3_AUTO_UPLOAD=false node --import tsx -e "process.env.PATH = proc
 - 依赖：确认 jszip 当前没有直接调用；R15 将用于 ZIP manifest 校验，保留现有依赖避免先删再加，下一项移为构建用 devDependency。未声称本项减少依赖树或 bundle。
 - 验证：完整 26 文件 / 362 测试（删除 4 个死 API 测试）、type-check、lint、关闭上传的 Chrome 等效构建入口通过。源码原有工具/死路径移除 232 行，加入 11 条引用与共享工具；没有以 256 行候选统计为目标。
 - 限制：未访问在线平台；未合并语义不同的数值工具或平台规则，未新增适配器框架。
+
+### R15 执行记录
+
+- 日期：2026-10-14；状态：已修复，真实浏览器/后端/S3 与远端 CI 验收待完成。
+- 构建：共用环境加载函数，进程环境优先，随后 .env.local、.env，在 WXT 配置捕获公钥前完成；配置本身也调用相同函数。各正式入口使用 node --import tsx，避免 tsx CLI 的 IPC 限制。普通 build/zip/check 始终不上传，旧 S3_AUTO_UPLOAD 不生效；build:upload 与 zip:upload 共用一次 WXT zip（包含构建），通过完成 hook 获取本次扩展 ZIP 与目录，不猜文件名或按 mtime 选择。
+- 发布：构建前保存 S3 配置快照，避免 WXT 二次加载环境覆盖显式空串。上传要求明确 ZIP 路径，先校验 CRC、manifest.version 等于 package.json 且为 MV3；目录上传必须指定对应路径，逐个比对文件列表与字节。全部校验完成后再创建客户端，上传已验证的 Buffer，校验后文件变化也不会导致错包。
+- 工程：TypeScript 范围加入 scripts、wxt.config.ts 与 vitest.config.ts；声明已经安装使用的 Node 类型。jszip 用于 ZIP 校验并移为 devDependency，锁文件同步，未升级既有依赖版本。统一 npm/package-lock.json，新增 check/check:i18n 和使用 Node.js 24、npm ci、同一 check 入口的 GitHub workflow。更新开发/测试/贡献/发布说明、11 个平台数量、实际数据入口、外部导入确认流程与目录结构，去掉不存在的 MAIN/XHR 桥接说明。
+- 回归：新增 31 个脚本测试，覆盖 local/base/进程环境优先级与配置捕获公钥、普通构建在旧自动上传标记下不上传、发布只构建一次并传递本次路径、保留空发布设置、失败不上传；旧版本 ZIP 即便 mtime 更新仍拒绝，缺 manifest/非法版本/MV2、缺少指定路径、同版本目录不同字节、增删/改名/符号链接均在网络前失败；校验后文件变化使用已校验字节，S3 失败保持失败。
+- 完整检查：两次运行 `rtk proxy env S3_AUTO_UPLOAD=true rtk npm run check` 均通过、无上传；第一次 29 文件 / 391 测试，增加配置捕获与发布空值回归后最终 29 文件 / 393 测试。lint、实际包含脚本/配置的类型检查、网站 3 种语言 / 143 键与 Chrome 生产构建均通过。npm ci 的 offline/ignore-scripts dry-run 通过，并断言锁文件根依赖与 package.json 一致；没有用 dry-run 声称已完成全新安装或远端 CI。
+- 产物验收：`rtk npm run zip` 成功；本地读取普通 build、zip 和真实 WXT publish 的 manifest，仅断言版本/身份一致、不输出 key 或私有环境值。真实 publish 使用占位 S3 配置并先拦截 S3Client.send，ZIP 加 20 个目录文件共 21 次 mock 调用，逐个断言上传字节与 ZIP 一致；修正二次环境加载后再次通过，显式空公开链接设置保留。`rtk npm run build:firefox` 通过（保留原 firefox-mv2 输出、跳过 bridge/import），manifest 版本与 Chrome/package 一致。
+- 限制：没有真实网络上传、push 或商店发布；没有验证 Chrome/Firefox 消息与窗口生命周期、在线商品页和真实后端契约，CI 配置未在远端运行。mock/编译通过不能代替这些在线验收；用户的未跟踪 1688-comparison-report.md 保留。

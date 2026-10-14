@@ -1,6 +1,6 @@
 # 调试指南
 
-本文说明如何调试 Scheer 扩展的各个运行环境：Popup、Options、Content Script、Service Worker，以及 MAIN world 注入与 XHR/fetch 拦截。
+本文说明如何调试 Scheer 扩展的各个运行环境：Popup、Options、Content Script、Service Worker，以及页面 DOM/script 数据与同源采集接口。
 
 ## 通用原则
 
@@ -21,7 +21,7 @@
 3. 左侧找到 **Content scripts**，展开后能看到 Scheer 注入的脚本。
 4. 在抓取器代码中打断点，刷新页面后重新触发。
 
-> Content Script 运行在 isolated world，不能直接访问页面 JS 变量，但可以通过 `chrome.scripting.executeScript({ world: 'MAIN' })` 与 MAIN world 通信。
+> Content Script 运行在 isolated world，不能直接访问页面 MAIN world 的 JS 变量。当前采集器解析 DOM script 或请求同源 API，没有 MAIN world 桥和 XHR 拦截器。
 
 ## 调试 Service Worker
 
@@ -30,27 +30,13 @@
 3. 这会打开 Service Worker 的 DevTools，可查看 Console、Network、Sources。
 4. 如果 Service Worker 被 kill，需要重新触发事件（如切换 tab、点击 Popup）才能再次激活。
 
-## 调试 MAIN world 注入
+## 调试页面数据入口
 
-ShopLine、ShopBase 等平台需要读取 `window.__PRELOAD_STATE__` 或 `window.__INITIAL_STATE__`：
-
-1. 在目标页 DevTools → Console 中直接输入 `window.__PRELOAD_STATE__`，确认对象存在。
-2. 如果 Content Script 读不到，检查是否已通过 `chrome.scripting.executeScript({ world: 'MAIN' })` 注入读取脚本。
-3. 在注入脚本中打 `console.log`，观察数据是否成功通过 `postMessage` 或 `CustomEvent` 回传。
-4. 常见问题：
-   - 注入时机太晚，目标数据已被页面脚本覆盖或清空。
-   - CSP 阻止内联脚本执行（某些站点对扩展注入的内联脚本也有 CSP）。
-   - 回传事件名与监听端不一致。
-
-## 调试 XHR / fetch 拦截
-
-当 API 或注水对象拿不到所需字段时，需要拦截页面内请求：
-
-1. Content Script 在 `run_at: 'document_start'` 时注入。
-2. 在 MAIN world 中 patch `window.fetch` 和 `XMLHttpRequest.prototype.open/send`。
-3. 打开目标页 DevTools → Network，确认目标请求确实存在。
-4. 在拦截代码中打 log，确认 patch 生效且捕获到响应。
-5. 如果拦截不到，很可能是注入时机晚于请求发出，检查 manifest 的 `run_at` 与注入顺序。
+1. ShopBase 检查 `script#__INITIAL_STATE__` 的 JSON 与 `product.product` 路径。
+2. ShadowShop 检查含 `window.__INITIAL_STATE__` 的内联 script 文本；页面 Console 中能读到的全局变量不代表 isolated world 也能访问。
+3. 1688 检查 `window.context` script 与可选详情 CDN 请求；详情超过 10 秒后降级保留基础商品，不自动重试。
+4. ShopLine 在商品页 Network 检查 `/api/product/products.json?handle=...`；失败后检查 JSON-LD 是否有明确单价。
+5. 用对应 extractor 的内联样本重现解析变化，再在真实页面验收。当前没有 MAIN/XHR 注入入口。
 
 ## 后端接口联调
 
@@ -59,7 +45,7 @@ ShopLine、ShopBase 等平台需要读取 `window.__PRELOAD_STATE__` 或 `window
    - Request Headers 中是否包含 `Authorization: Bearer <secret>`。
    - Request Payload 是否符合 `docs/design.md` §6.1 结构。
 3. 查看 Response，确认后端返回 `product_id`、`log_id`、`user`。
-4. 如果失败，先复制 curl 到本地复现，排除扩展侧问题。
+4. 失败时参考脱敏 curl 检查请求结构，重发创建请求需人工决定，不能用脱敏日志直接恢复真实鉴权。
 
 ## 查看本地存储
 
@@ -71,15 +57,14 @@ ShopLine、ShopBase 等平台需要读取 `window.__PRELOAD_STATE__` 或 `window
 
 ## 快速诊断清单
 
-| 现象                | 检查点                                              |
-| ------------------- | --------------------------------------------------- |
-| 扩展图标不显示      | 是否已加载 `dist/`；manifest 是否有效；是否有报错。 |
-| Popup 白屏          | React 渲染异常；查看 Console 错误。                 |
-| 平台识别为"未知"    | URL 是否命中规则；Content Script 是否注入。         |
-| 可抓状态为 false    | 页面结构是否变化；选择器是否失效；API 是否 404。    |
-| 提交后 401/403      | secret 是否正确；后端鉴权逻辑是否正常。             |
-| MAIN world 数据为空 | 注入时机；CSP；回传事件名。                         |
-| 拦截不到 XHR        | `run_at` 是否为 `document_start`；patch 是否生效。  |
+| 现象             | 检查点                                                   |
+| ---------------- | -------------------------------------------------------- |
+| 扩展图标不显示   | 是否已加载 `dist/`；manifest 是否有效；是否有报错。      |
+| Popup 白屏       | React 渲染异常；查看 Console 错误。                      |
+| 平台识别为"未知" | URL 是否命中规则；Content Script 是否注入。              |
+| 可抓状态为 false | 页面结构是否变化；选择器是否失效；API 是否 404。         |
+| 提交后 401/403   | secret 是否正确；后端鉴权逻辑是否正常。                  |
+| script 数据为空  | 对应 DOM 节点是否存在；script 文本与 JSON 路径是否变化。 |
 
 ## Debug 模式与详细日志
 
@@ -107,15 +92,14 @@ ShopLine、ShopBase 等平台需要读取 `window.__PRELOAD_STATE__` 或 `window
 
 持久化写入统一由后台处理；其他上下文通过消息追加。追加、清空与配置同步按同一队列执行，写入端再次检查日志等级和开关。队列只协调当前后台实例，不能保证后台被终止时未完成的日志仍被保存。
 
-| 记录点          | 内容                                                     | 用途                            |
-| --------------- | -------------------------------------------------------- | ------------------------------- |
-| 平台识别        | 当前 URL、匹配到的平台、confidence、URL 规则命中情况     | 解决“平台识别为未知”            |
-| 可抓状态        | DOM 关键元素、选择器命中结果、API 状态码、注入脚本回调   | 解决“可抓状态为 false”          |
-| 抓取过程        | 抓取器入口、中间状态、字段提取结果、缺失字段清单         | 校验字段映射与页面结构变化      |
-| MAIN world 注入 | 注入时机、目标 window 对象存在性、回传事件 payload       | 排查 `__PRELOAD_STATE__` 读不到 |
-| XHR/fetch 拦截  | patch 成功标志、拦截到的请求 URL、响应摘要               | 排查拦截不到请求                |
-| 后端交互        | 请求头（不含 secret 明文）、payload 结构、响应码、响应体 | 联调后端接口                    |
-| 异常与错误      | 报错堆栈、失败步骤、上下文快照                           | 让 vibe/AI 快速定位根因         |
+| 记录点       | 内容                                                     | 用途                       |
+| ------------ | -------------------------------------------------------- | -------------------------- |
+| 平台识别     | 当前 URL、匹配到的平台、confidence、URL 规则命中情况     | 解决“平台识别为未知”       |
+| 可抓状态     | DOM 关键元素、选择器命中结果、平台开关与同源 API 状态    | 解决“可抓状态为 false”     |
+| 抓取过程     | 抓取器入口、中间状态、字段提取结果、缺失字段清单         | 校验字段映射与页面结构变化 |
+| 页面数据解析 | script 节点、数据入口与解析错误                          | 排查 DOM/script 结构变化   |
+| 后端交互     | 请求头（不含 secret 明文）、payload 结构、响应码、响应体 | 联调后端接口               |
+| 异常与错误   | 报错堆栈、失败步骤、上下文快照                           | 让 vibe/AI 快速定位根因    |
 
 > 请求日志与 curl 按实际鉴权头名称（大小写不敏感）脱敏；自定义 headers 的值全部隐藏。本次请求已知的 secret 与自定义头值也会从错误、响应预览和日志文本中移除，再进行截断。实际 fetch 保留原凭据。普通日志按敏感字段清洗；正则无法识别所有未知秘密，导出前仍应检查用户数据。
 
@@ -189,7 +173,7 @@ const log = createLogger('scraper/shopify');
 log.debug('开始识别平台', { url: location.href });
 log.info('命中 Shopify URL 规则', { platform: 'shopify' });
 log.warn('variant.price 为空，回退到 root.price', { productUrl: url });
-log.error('MAIN world 注入失败', { error: err.message });
+log.error('页面数据解析失败', { error: err.message });
 ```
 
 Logger 会自动完成：

@@ -7,7 +7,7 @@
 
 ### 1.1 项目目标
 
-开发一个 Chrome（Manifest V3）浏览器扩展（**私有化发布，不上架 Web Store**），用于：
+开发一个 Chrome（Manifest V3）浏览器扩展（支持商店渠道与 ZIP 私分发），用于：
 
 - 在用户当前浏览的商品页上，采集 **商品信息**；
 - 按平台类型将原始数据转换为**通用商品模型**；
@@ -26,7 +26,6 @@
 
 ### 1.3 非目标（本期不做）
 
-- 不上架 Chrome Web Store（私有化分发，企业内加载）；
 - 不做后台无人值守批量爬虫（不绕过任何网站风控、不做 RPA 自动翻页 / 自动滚动刷评论）；
 - 不做商品数据存储与展示的后台系统；
 - 不做后端；
@@ -53,10 +52,12 @@
 | **TikTok Shop** | 社交电商  | `shop.tiktok.com` 商品页                                |
 | **WordPress**   | 自建站    | WooCommerce / Elementor 等，识别后走 JSON-LD 兜底采集器 |
 | **ShadowShop**  | 自建站    | 脚本 host 含 storedfilezone.com / plfaib.com            |
+| **Amazon**      | 综合电商  | 商品 DOM 与 twister 内联数据                            |
+| **1688**        | 综合批发  | 内联 script 的 window.context 注水数据                  |
 
-> ⚠️ **以上 9 个平台各自独立，互不共用抓取逻辑。** 不要假设 NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / WordPress / ShadowShop 兼容 Shopify 的接口或 DOM。既有 PHP 参考项目已覆盖 `Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza` 6 个平台；`TikTok / WordPress / ShadowShop` 是本扩展新增适配或识别项。
+> ⚠️ **以上 11 个平台各自独立，互不共用抓取逻辑。** 不要假设 NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / WordPress / ShadowShop 兼容 Shopify 的接口或 DOM。既有 PHP 参考项目已覆盖 `Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza` 6 个平台；`TikTok / WordPress / ShadowShop` 是本扩展新增适配或识别项。
 
-### 2.2 九个独立抓取器 / 识别器
+### 2.2 十一个独立抓取器 / 识别器
 
 每个平台是一个独立抓取器，各自维护：**平台识别规则、数据获取入口、商品字段转换、评论采集方式**。抓取器之间不继承、不共用 Shopify 假设。
 
@@ -64,13 +65,15 @@
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | **Shopify**     | ✅ 商品页 URL 追加 `.json`（`/products/<handle>.json`）取 JSON                                                                                                                                        | v2                 |
 | **NewShop**     | ✅ **URL 改写**：`/products/<handle>` → `/api/store/products/<handle>` 取 JSON                                                                                                                        | v2                 |
-| **ShopBase**    | ✅ **页面注水**：`window.__INITIAL_STATE__`                                                                                                                                                           | v2                 |
-| **ShopLine**    | ✅ **页面注水**：`window.__PRELOAD_STATE__.product`                                                                                                                                                   | v2                 |
+| **ShopBase**    | ✅ **DOM JSON**：`script#__INITIAL_STATE__` → `product.product`                                                                                                                                       | v2                 |
+| **ShopLine**    | ✅ **同源 API**：`/api/product/products.json?handle=<handle>`，失败回退 JSON-LD                                                                                                                       | v2                 |
 | **XShopPy**     | ✅ 页面读 `input.product-id`（`body > div.PageContainer.J-PageContainer > input.product-id`）→ **POST** `/buyer/product/pop-detail`（JSON body: `product_id`）                                        | v2                 |
 | **ShopLazza**   | ✅ **混合**：页面 `<input type="hidden" name="product_id">` → `/api/products/{id}` 取主体；详情描述读 DOM `.product-info__desc-tab-content`；API 图片 `src` 前补 `https:`，详情 HTML 懒加载属性需清洗 | v2                 |
 | **TikTok Shop** | ✅ DOM `<script id="__MODERN_ROUTER_DATA__">` 取 JSON                                                                                                                                                 | v2                 |
 | **WordPress**   | ✅ **HTML 识别**：`<head>` 中 `<link href>` 包含 `wp-content` 即识别为 WordPress；采集走 JSON-LD 兜底抓取器                                                                                           | v2                 |
 | **ShadowShop**  | ✅ **HTML 识别**：脚本 host 含 `storedfilezone.com` 或 `plfaib.com` 即识别为 ShadowShop；采集读 `window.__INITIAL_STATE__` 注水对象                                                                   | v2                 |
+| **Amazon**      | ✅ 商品 DOM + twister 内联数据；不请求网络                                                                                                                                                            | v2                 |
+| **1688**        | ✅ 内联 script window.context 数据；可选 CDN 详情请求 10 秒超时后降级                                                                                                                                 | v2                 |
 
 > 评论入口全部延后到 v2。
 
@@ -80,14 +83,14 @@
 
 不同入口对应不同实现机制，影响 content script 注入策略：
 
-| 机制                       | 适用平台                                                                                                                                 | 实现要点                                                                                                                                                                                                                                       |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **API 请求（GET / POST）** | NewShop（GET `/api/store/products/<handle>`）、Shopify（GET `/products/<handle>.json`）、XShopPy（**POST** `/buyer/product/pop-detail`） | 从 DOM / URL 取得 id / handle → 构造 API 请求 → content script 内 `fetch`（同源，自动带页面 cookie）。XShopPy 按参考项目使用 `Content-Type: application/json`，JSON body 为 `{ "product_id": id }`。                                           |
-| **SSR 注水对象**           | ShopLine（`window.__PRELOAD_STATE__.product`）、ShopBase（`window.__INITIAL_STATE__`）                                                   | ⚠️ 这些对象挂在页面 **MAIN world** 的 `window` 上，content script 默认运行在 isolated world **读不到**。需用 MV3 的 `chrome.scripting.executeScript({world:"MAIN"})` 或注入 `<script>` 在主世界读取后，经 `postMessage` / `CustomEvent` 回传。 |
-| **DOM 内嵌 JSON script**   | TikTok（`script#__MODERN_ROUTER_DATA__`）                                                                                                | 直接从 DOM 读取 script text，`JSON.parse` 后从 `loaderData` 中找 PDP 节点。                                                                                                                                                                    |
-| **XHR / fetch 拦截**       | 兜底（注水对象 / API 不返回所需字段时）                                                                                                  | 在 MAIN world **尽早** patch `window.fetch` / `XMLHttpRequest`，捕获目标接口响应。要求 content script `run_at:"document_start"` 才能拦到早期请求。                                                                                             |
-| **静态 DOM / JSON-LD**     | 兜底                                                                                                                                     | isolated world 内直接 `document.querySelector` / 读 `<script type="application/ld+json">`。                                                                                                                                                    |
-| **多源合并**               | ShopLazza（API 主体 + DOM 详情）                                                                                                         | ⚠️ 单平台内可能**同时**用 API 与 DOM：API 取结构化主体字段，DOM 补 API 不返回的部分（如 ShopLazza 的 `.product-info__desc-tab-content` 长描述）。抓取器内部需把多源结果**合并**为统一 Product，不能假设一个平台只有一个数据源。                |
+| 机制                           | 适用平台                                                                                                                                 | 实现要点                                                                                                                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **API 请求（GET / POST）**     | NewShop（GET `/api/store/products/<handle>`）、Shopify（GET `/products/<handle>.json`）、XShopPy（**POST** `/buyer/product/pop-detail`） | 从 DOM / URL 取得 id / handle → 构造 API 请求 → content script 内 `fetch`（同源，自动带页面 cookie）。XShopPy 按参考项目使用 `Content-Type: application/json`，JSON body 为 `{ "product_id": id }`。                            |
+| **页面注水数据**               | ShopBase、ShadowShop、1688                                                                                                               | 从 DOM script 文本解析；isolated world 不可直接读取页面 MAIN world 的 window，当前不注入桥接。                                                                                                                                  |
+| **DOM 内嵌 JSON script**       | TikTok（`script#__MODERN_ROUTER_DATA__`）                                                                                                | 直接从 DOM 读取 script text，`JSON.parse` 后从 `loaderData` 中找 PDP 节点。                                                                                                                                                     |
+| **XHR / fetch 拦截（未实现）** | 后续确有需要的平台                                                                                                                       | 当前没有此入口；不作为现有采集器的通用回退。                                                                                                                                                                                    |
+| **静态 DOM / JSON-LD**         | 兜底                                                                                                                                     | isolated world 内直接 `document.querySelector` / 读 `<script type="application/ld+json">`。                                                                                                                                     |
+| **多源合并**                   | ShopLazza（API 主体 + DOM 详情）                                                                                                         | ⚠️ 单平台内可能**同时**用 API 与 DOM：API 取结构化主体字段，DOM 补 API 不返回的部分（如 ShopLazza 的 `.product-info__desc-tab-content` 长描述）。抓取器内部需把多源结果**合并**为统一 Product，不能假设一个平台只有一个数据源。 |
 
 **已知字段清洗规则**（实现期对照参考项目继续补充）：
 
@@ -96,7 +99,7 @@
 - XShopPy：详情 HTML 里图片 `data-original` → `src`。
 - NewShop：图片 `type` 由 `media_content_type` 判断，非 `video` 为 `"image"`，`video` 为 `"video"`。
 
-> 关键约束：**MAIN world 注入的数据回传**是注水 / 拦截两条路径的共同难点，需统一封装一个"主世界桥"工具（见附录 A 的 `shared/main-world.ts`），各抓取器复用但不含平台假设。
+> 当前实现没有 MAIN world 桥或 XHR 拦截器：ShopBase/ShadowShop/1688 等解析 DOM script 文本，ShopLine 请求同源 API。只有今后某个平台确实需要页面 JS 变量且没有可用 DOM/API 数据时，才另行设计受控桥接。
 
 ### 2.4 TikTok Shop 特性
 
@@ -170,7 +173,7 @@ v1 只内置商品采集；评论采集等待 v2。插件监控符合 URL 规则
 
 | 运行时             | 职责                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------- |
-| **Content Script** | 注入目标页，识别平台，判断是否可抓，运行对应商品抓取器，必要时经 MAIN world 读注水对象 |
+| **Content Script** | 注入目标页，识别平台，判断是否可抓，运行对应抓取器，解析 DOM/script 或请求平台同源 API |
 | **Background SW**  | 监听 tab URL / 状态变化，保存配置，转发单次创建商品请求，与 UI 通信                    |
 | **Popup**          | 展示后端配置状态、当前平台、是否可抓，提供"创建商品"按钮，并展示实时接口结果           |
 | **Options**        | 配置创建商品 endpoint 与后端密钥                                                       |
@@ -567,10 +570,12 @@ Authorization: Bearer <secret>
 
 ### 11.1 分发方式
 
-- **不上架 Chrome Web Store**，纯私有分发；
+- 商店渠道使用商店条目的固定 ID；ZIP 私分发可通过 manifest 公钥 key 固定 ID，渠道说明见开发文档与 SDK；
 - 用户为**外部客户**，无统一终端管理（无企业策略 / MDM）；
 - 安装：客户开启 Chrome **开发者模式** → 加载已解压扩展（`.zip` 解压目录）；
 - 新版通过既有渠道（链接 / 群 / 邮件）通知客户下载。
+
+构建与发布统一使用 npm 和 package-lock.json。`npm run check` 完成 lint、应用/测试/脚本/配置类型、测试、翻译与 Chrome 构建，始终不上传。`build:upload` / `zip:upload` 显式构建并打包一次，从 WXT hook 获取本次产物路径；上传前校验 ZIP 版本，目录上传还逐文件比对 ZIP 字节。
 
 ### 11.2 自动更新：不做
 
@@ -585,7 +590,7 @@ Authorization: Bearer <secret>
 
 ### 11.4 长期风险 / Plan B
 
-Chrome 持续收紧非商店扩展，若未来开发者模式被进一步限制，评估转为 **Web Store「未列表 / Unlisted」上架**（直链分发 + 官方自动更新，代价是一次性过 Google 审核与隐私声明）。当前作为 Plan B。
+商店渠道与 ZIP 私分发的安装、更新和 ID 不同，接入方必须使用用户实际安装渠道的 Extension ID。ZIP 渠道的 key 更换需要同步接入配置；本轮不实际发布或迁移渠道。
 
 ---
 
@@ -602,7 +607,7 @@ Chrome 持续收紧非商店扩展，若未来开发者模式被进一步限制�
 
 ### A. 业务范围（已部分确认）
 
-1. ✅ 私有化发布，不上架。
+1. ✅ 同时保留商店渠道与 ZIP 私分发的构建约定，本轮不执行真实发布。
 2. ✅ v1 采集商品；评论等待 v2。
 3. ✅ 平台识别与采集：Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / TikTok / WordPress（走 JSON-LD 兜底采集器）/ ShadowShop / Amazon / 1688，采集器均已实现。
 4. ✅ 仅监控商品详情页候选；不做列表页 / 集合页批量采集。
@@ -641,8 +646,8 @@ Chrome 持续收紧非商店扩展，若未来开发者模式被进一步限制�
 ### F. 各平台数据入口（确认进度）
 
 24. ✅ NewShop：URL 改写 `/products/<handle>` → `/api/store/products/<handle>`（JSON）；PHP 另有服务端内部 WShop Admin API fast path，扩展不实现。
-25. ✅ ShopLine：`window.__PRELOAD_STATE__.product`（需 MAIN world 读取）。
-26. ✅ ShopBase：`window.__INITIAL_STATE__`（需 MAIN world 读取）。
+25. ✅ ShopLine：同源 `/api/product/products.json?handle=<handle>`，失败回退 JSON-LD。
+26. ✅ ShopBase：DOM `script#__INITIAL_STATE__` 内的 JSON。
 27. ✅ TikTok：`script#__MODERN_ROUTER_DATA__`，规则来自 `analysis` 分支 `feature/6997074979` 最新提交。
 28. ✅ Shopify：商品页 URL 追加 `.json`（`/products/<handle>.json`）。
 29. ✅ XShopPy：读 `body > div.PageContainer.J-PageContainer > input.product-id` → POST `/buyer/product/pop-detail`（`Content-Type: application/json`，body: `{ "product_id": id }`）。
@@ -683,53 +688,37 @@ Chrome 持续收紧非商店扩展，若未来开发者模式被进一步限制�
 
 ---
 
-## 附录 A：目录结构（建议）
+## 附录 A：当前目录结构
 
 ```
 scheer/
-├── manifest.json
-├── src/
-│   ├── background/
-│   │   ├── index.ts               // SW 入口
-│   │   ├── submit.ts              // 单次创建商品请求
-│   │   └── history.ts             // 本地成功 / 失败记录
-│   ├── content/
-│   │   ├── index.ts               // 注入入口：平台识别 → 分发到对应 extractor
-│   │   ├── platform.ts            // 平台识别（URL host + 指纹）
-│   │   └── shared/                // 工具函数：可跨抓取器复用，但不含平台假设
-│   │       ├── main-world.ts      //   MAIN world 桥：读 window 注水对象 / 回传（ShopLine/ShopBase 等用）
-│   │       ├── xhr-intercept.ts   //   拦截页面 fetch / XHR（兜底用）
-│   │       ├── jsonld.ts          //   JSON-LD 解析
-│   │       ├── wait.ts            //   等待元素可见
+├── entrypoints/
+│   ├── background.ts        # 消息、创建与状态写入协调
+│   ├── content.ts           # 平台识别与采集接线
 │   ├── popup/
 │   ├── options/
-│   └── shared/
-│       ├── extractors/            // ★ 11 个独立抓取器单文件，互不共用平台逻辑
-│       │   ├── shopify.ts         //   商品采集编排 + 本平台原始字段 → 通用 Product
-│       │   ├── newshop.ts
-│       │   ├── shopbase.ts
-│       │   ├── shopline.ts
-│       │   ├── xshoppy.ts         //   读 input.product-id → POST /buyer/product/pop-detail
-│       │   ├── shoplazza.ts
-│       │   ├── tiktok.ts          //   读 script#__MODERN_ROUTER_DATA__
-│       │   ├── shadowshop.ts
-│       │   ├── amazon.ts
-│       │   ├── alibaba1688.ts
-│       │   └── jsonld.ts          //   JSON-LD 兜底采集器（WordPress 等）
-│       ├── schema.ts              // Product / Config 类型；Review 等 v2
-│       ├── storage.ts
-│       └── messaging.ts
-├── vendor/                        // 第三方库（打包进扩展，禁 CDN）
+│   ├── bridge/              # 网页配置提议
+│   └── import/              # 扩展确认窗口
+├── src/shared/
+│   ├── extractors/          # 11 个独立采集器与 helpers.ts
+│   ├── extract.ts           # 分发与平台开关检查
+│   ├── platform.ts          # URL/HTML 检测，无主动 API 探测
+│   ├── schema.ts
+│   ├── config.ts
+│   ├── integration.ts
+│   ├── storage.ts
+│   ├── messaging.ts
+│   ├── api.ts
+│   └── logger.ts
+├── scripts/                 # 共用环境加载、构建、显式发布
+├── tests/                   # 页面与后台 mock、脚本本地产物回归
+├── .github/workflows/check.yml
+├── wxt.config.ts
 ├── docs/
-└── tests/
-    └── shared/                    // 与 src 对应的单测：内联样本 + mock fetch + createHTMLDocument
+└── website/
 ```
 
-要点：
-
-- `shared/extractors/<platform>.ts` 各自独立，**不互相 import**；新增平台 = 新增一个单文件；
-- 选择器直接写在各抓取器 TS 文件内；v1 不做远端热更新；
-- `shared/` 只放无平台假设的纯工具，跨抓取器复用。
+平台采集器不互相引用平台逻辑；选择器与降级规则留在对应文件。`helpers.ts` 只复用已确认语义相同的纯工具，不为尚未实现的 MAIN/XHR 机制预建文件。
 
 ---
 

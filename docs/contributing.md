@@ -18,17 +18,18 @@ src/shared/extractors/
 ├── shadowshop.ts
 ├── amazon.ts
 ├── alibaba1688.ts
-└── jsonld.ts         # JSON-LD 兜底采集器（WordPress 等）
+├── jsonld.ts         # JSON-LD 兜底采集器（WordPress 等）
+└── helpers.ts        # 仅共享语义相同的字符串/JSON/协议相对 URL 工具
 ```
 
-> 选择器直接写在各抓取器 TS 文件内。公共工具（XHR 拦截、JSON-LD 解析、MAIN world 桥）放在 `src/shared/`，但不得包含任何平台假设。
+> 选择器直接写在各抓取器 TS 文件内。仅提取已确认语义相同的纯工具，不共享价格单位、规格和降级规则。当前没有 MAIN world 桥或 XHR 拦截器。
 
 ## 新增平台的最小步骤
 
 1. **确认数据入口**
    阅读 `docs/design.md` §2.2 与 §2.3，确定该平台属于：
    - API 请求（GET / POST）
-   - SSR 注水对象（需 MAIN world）
+   - 页面注水数据（当前从 DOM script 文本解析）
    - DOM 内嵌 JSON script
    - 静态 DOM / JSON-LD
    - 多源合并
@@ -47,7 +48,7 @@ src/shared/extractors/
 4. **实现数据采集**
    按平台入口获取原始数据：
    - API：使用 `fetch`（同源，自动带 cookie）。
-   - 注水对象：通过 MAIN world 桥读取。
+   - 注水数据：解析现有 DOM script；页面全局变量在 isolated world 不可直接读取。
    - DOM script：直接 `document.querySelector` + `JSON.parse`。
    - 多源：分别取数后在抓取器文件内合并。
 
@@ -81,10 +82,10 @@ src/shared/extractors/
 - [ ] `variants[].title` 非空。
 - [ ] `variants[].options` 与 `product.options` 对齐，每个元素包含 `name` 和 `value`。
 - [ ] `variants[].price` 为字符串，decimal(8,2) 格式。
-- [ ] `variants[].compare_at_price` 为空或低于 price 时按规则置 0。
+- [ ] `variants[].compare_at_price` 按对应平台规则处理；调用共享格式化函数时，缺少或低于售价回退到售价，先确认原始金额单位。
 - [ ] `variants[].sku` 透传平台原始 SKU，无需额外切分。
-- [ ] `variants[].image_id` 映射到 `images[].source_image_id`。
-- [ ] `images[].src` 补全 `https:`，去掉 query / 裁剪后缀。
+- [ ] `variants[].source_image_id` 映射到 `images[].source_image_id`。
+- [ ] `images[].src` 的协议相对 URL 补全 `https:`，保留 query 签名；仅在该平台已确认的规则中清洗裁剪后缀。
 - [ ] `images[].type`：`"image"` 或 `"video"`。
 - [ ] 外层 `platform / source_url / source_product_id` 正确。
 
@@ -98,13 +99,10 @@ src/shared/extractors/
 ## 提交前自检
 
 ```bash
-pnpm lint
-pnpm type-check
-pnpm test
-pnpm build
+npm run check
 ```
 
-> 当前项目若未配置上述脚本，可先手动运行 `pnpm vitest` 与 `pnpm tsc --noEmit`。
+`check` 包含 lint、应用/测试/构建脚本及配置类型检查、单元测试、网站翻译和 Chrome 构建，始终不上传。格式检查由提交钩子覆盖暂存文件，也可单独运行 `npm run format:check`。
 
 ## 修改现有平台字段
 

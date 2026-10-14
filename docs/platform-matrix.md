@@ -1,6 +1,6 @@
 # 平台支持状态矩阵
 
-本文档汇总 9 个目标平台的数据入口、实现状态与已知限制，供开发者快速查阅。
+本文档汇总 11 个目标平台的数据入口、实现状态与已知限制，供开发者快速查阅。
 
 > 状态说明：
 >
@@ -10,16 +10,18 @@
 
 ## 平台总览
 
-| 平台        | 类型      | 数据入口                                 | MAIN world | 状态   | 备注                                                                                          |
+| 平台        | 类型      | 数据入口                                 | 主世界注入 | 状态   | 备注                                                                                          |
 | ----------- | --------- | ---------------------------------------- | ---------- | ------ | --------------------------------------------------------------------------------------------- |
 | Shopify     | SaaS 建站 | `/products/<handle>.json`                | 否         | 已实现 | 结构化接口采集                                                                                |
 | NewShop     | SaaS 建站 | URL 改写 `/api/store/products/<handle>`  | 否         | 已实现 | 结构化接口采集                                                                                |
-| ShopBase    | SaaS 建站 | `window.__INITIAL_STATE__`               | 是         | 已实现 | 读取页面注水数据                                                                              |
-| ShopLine    | SaaS 建站 | `window.__PRELOAD_STATE__.product`       | 是         | 已实现 | 失败时回退 JSON-LD                                                                            |
+| ShopBase    | SaaS 建站 | `script#__INITIAL_STATE__` 内嵌 JSON     | 否         | 已实现 | 解析 DOM 中的 JSON                                                                            |
+| ShopLine    | SaaS 建站 | `/api/product/products.json?handle=...`  | 否         | 已实现 | API 失败时回退 JSON-LD                                                                        |
 | XShopPy     | SaaS 建站 | POST `/buyer/product/pop-detail`         | 否         | 已实现 | 采集器见 `src/shared/extractors/xshoppy.ts`，回归见 `tests/shared/extractors/xshoppy.test.ts` |
 | ShopLazza   | SaaS 建站 | `/api/products/{id}` + DOM 详情          | 否         | 已实现 | API + DOM 混合采集                                                                            |
 | TikTok Shop | 社交电商  | `<script id="__MODERN_ROUTER_DATA__">`   | 否         | 已实现 | 区域限制 / captcha 会明确报错                                                                 |
 | Amazon      | 综合电商  | `twister-js-init-dpx-data` + 固定 DOM ID | 否         | 已实现 | 规则详见 `docs/amazon-extractor.md`                                                           |
+| WordPress   | 自建站    | `application/ld+json` Product            | 否         | 已实现 | 明确单价才生成变体，缺价/范围价报错                                                           |
+| ShadowShop  | 自建站    | 内联 script `window.__INITIAL_STATE__`   | 否         | 已实现 | isolated world 读取不到全局对象时解析文本                                                     |
 | 1688        | 综合批发  | 内联 script `window.context` 注水对象    | 否         | 已实现 | 详情 HTML 走 detailUrl CDN 二次请求                                                           |
 
 ## 平台代码对照
@@ -36,7 +38,9 @@
 | ShopLazza   | `shoplazza`   | `shoplazza`          |
 | TikTok Shop | `tiktok`      | `tiktok`             |
 | Amazon      | `amazon`      | `amazon`             |
-| 1688        | `alibaba1688` | 待后端确认           |
+| WordPress   | `wordpress`   | `wordpress`          |
+| ShadowShop  | `shadowshop`  | `shadowshop`         |
+| 1688        | `alibaba1688` | `alibaba1688`        |
 
 > 发送层如需兼容旧 PHP，可将 `newshop` 转为 `wshop`。
 
@@ -60,8 +64,8 @@
 
 ### ShopBase
 
-- **入口**：`window.__INITIAL_STATE__`。
-- **读取方式**：MAIN world 桥。
+- **入口**：`script#__INITIAL_STATE__`。
+- **读取方式**：解析 DOM script 的 JSON，读取 `product.product`。
 - **注意**：
   - `options[].values[].name` 转 values
   - variant 中 option value id 反查名称
@@ -69,12 +73,11 @@
 
 ### ShopLine
 
-- **入口**：`window.__PRELOAD_STATE__.product`。
-- **读取方式**：MAIN world 桥。
+- **入口**：同源 `/api/product/products.json?handle=<handle>`，取 `products[0]`。
+- **读取方式**：请求超时 10 秒，失败时由分发器回退 JSON-LD。
 - **注意**：
-  - 详情优先 DOM `.mce-content-body`，否则 `productSeo.desc`
-  - `handle` 取 `productSeo.url` 最后一段
-  - 价格 `price / originPrice` 需除以 100
+  - 描述取 API `description`，handle 取返回值或当前 URL
+  - `price` 与 `compare_at_price` 均按分转元，再处理比较价回退
 
 ### XShopPy
 
@@ -129,6 +132,11 @@
   - 价格为批发阶梯价，SKU 级取 `discountPrice ?? price`；原始 `price` 更高时输出为划线价
   - 件重 `productPackInfo.fields.unitWeight` 单位为 kg，转克重乘 1000
   - 商品属性（`offerDetail.featureAttributes`）渲染为 `<table>` 拼在详情 HTML 前；与规格维度同名的项（如 颜色/适合身高）剔除，避免与 options 重复
+
+### WordPress / ShadowShop
+
+- WordPress：HTML 指纹识别后解析 JSON-LD Product；只接受明确单价，缺价、范围价或歧义多报价不生成虚假零价 SKU。
+- ShadowShop：先尝试当前 world 的 `window.__INITIAL_STATE__`，找不到则解析内联 script 文本；当前没有 MAIN world 注入桥。
 
 ## 评论采集（v2）
 
