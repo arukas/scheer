@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import {
   extractHandle,
   detectPlatformByUrl,
-  detectPlatformByApi,
   detectPlatformByHtml,
   detectPlatform,
   getPageStatus,
@@ -54,16 +53,6 @@ it('applies the platform switch to page status', async () => {
     reason: 'platformDisabled',
   });
 });
-
-function createApiResponse(overrides: { ok: boolean; status?: number; json?: unknown }) {
-  return {
-    ok: overrides.ok,
-    status: overrides.status ?? (overrides.ok ? 200 : 404),
-    statusText: overrides.ok ? 'OK' : 'Not Found',
-    json: async () => overrides.json ?? null,
-    headers: { get: () => null },
-  };
-}
 
 describe('extractHandle', () => {
   it('extracts handle from /products/<handle>', () => {
@@ -170,49 +159,6 @@ describe('detectPlatformByUrl', () => {
 
   it('returns null for unknown custom domain', () => {
     expect(detectPlatformByUrl('https://example.com/products/test')).toBeNull();
-  });
-});
-
-describe('detectPlatformByApi', () => {
-  let fetchMock: Mock;
-
-  beforeEach(() => {
-    fetchMock = vi.fn();
-    global.fetch = fetchMock;
-  });
-
-  it('detects shopify when .json returns product', async () => {
-    fetchMock.mockResolvedValueOnce(
-      createApiResponse({ ok: true, json: { product: { id: 1, title: 'Test' } } })
-    );
-    fetchMock.mockResolvedValueOnce(createApiResponse({ ok: false, status: 404 }));
-
-    const result = await detectPlatformByApi('https://example.com/products/test');
-    expect(result).toBe('shopify');
-  });
-
-  it('detects newshop when api returns ID', async () => {
-    fetchMock.mockResolvedValueOnce(createApiResponse({ ok: false, status: 404 }));
-    fetchMock.mockResolvedValueOnce(
-      createApiResponse({ ok: true, json: { ID: 123, title: 'Test' } })
-    );
-
-    const result = await detectPlatformByApi('https://example.com/products/test');
-    expect(result).toBe('newshop');
-  });
-
-  it('returns null when neither API matches', async () => {
-    fetchMock.mockResolvedValue(createApiResponse({ ok: false, status: 404 }));
-
-    const result = await detectPlatformByApi('https://example.com/products/test');
-    expect(result).toBeNull();
-  });
-
-  it('returns null when fetch throws', async () => {
-    fetchMock.mockRejectedValue(new Error('network error'));
-
-    const result = await detectPlatformByApi('https://example.com/products/test');
-    expect(result).toBeNull();
   });
 });
 

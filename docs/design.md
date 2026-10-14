@@ -118,7 +118,7 @@
 4. 商品页 HTML 命中后按顺序识别：ShopLazza hidden `product_id` → ShopLine `__PRELOAD_STATE__.product=...` → ShopBase `__INITIAL_STATE__ = JSON.parse(...)` → XShopPy `input.product-id`。
 5. Cloudflare 403 或无匹配时返回“不支持”；这只是 PHP 服务端爬虫行为，浏览器扩展在用户页内抓取，优先复用同源页面数据，不需要代理。
 
-> 扩展的实际探测流程与上述 PHP 参考不同：`detectPlatform`（`src/shared/platform.ts`）先按 URL 规则识别（TikTok / `myshopify.com` / Amazon / 1688），再走 HTML 指纹检测，顺序为 ShopLine → NewShop → Shopify → WordPress（`<link href>` 含 `wp-content`）→ ShadowShop → ShopLazza → ShopBase → XShopPy（script src 含 `/liquid/buyer/`）→ Amazon；不再主动调用 API 探测（`detectPlatformByApi` 已废弃）。
+> 扩展的实际探测流程与上述 PHP 参考不同：`detectPlatform`（`src/shared/platform.ts`）先按 URL 规则识别（TikTok / `myshopify.com` / Amazon / 1688），再走 HTML 指纹检测，顺序为 ShopLine → NewShop → Shopify → WordPress（`<link href>` 含 `wp-content`）→ ShadowShop → ShopLazza → ShopBase → XShopPy（script src 含 `/liquid/buyer/`）→ Amazon；主动 API 探测通路已移除，未知站点不会收到探测请求。
 
 ---
 

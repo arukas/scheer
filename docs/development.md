@@ -294,6 +294,7 @@ VITE_SHOW_DEBUG_SETTINGS=true pnpm build
 - `logger.ts`：统一 Logger，支持 Debug 模式过滤、本地持久化、敏感信息脱敏与截断。
 - `messaging.ts`：跨上下文消息类型与封装。
 - `platform.ts`：平台识别（URL 规则 + HTML 指纹，覆盖 Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / TikTok / WordPress / ShadowShop / Amazon / 1688）。
+- `extractors/helpers.ts`：适配器已确认相同的可选字符串、安全 JSON 解析和协议相对图片 URL 补全；保留完整 query，不裁剪签名或图片参数。单位、规格、括号扫描和降级逻辑仍在对应平台适配器中。
 
 Debug 日志子系统的详细规范见 [`docs/debug-logging-design.md`](debug-logging-design.md)。
 

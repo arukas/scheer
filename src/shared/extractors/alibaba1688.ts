@@ -11,6 +11,7 @@
  *    skuInfoMap[].discountPrice ?? price；划线价仅在原始 price 更高时输出。
  */
 
+import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -36,30 +37,11 @@ const DETAIL_PREFIX_RE = /^[^=]*=\s*/;
 // 基础工具
 // ============================================================================
 
-function parseJsonSafely(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
-}
-
 function toNumberOrUndefined(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
 }
 
 function asObject(value: unknown): RawObject | undefined {

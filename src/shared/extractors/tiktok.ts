@@ -9,6 +9,7 @@
  * 参考：docs/design.md §2.4 / §7.2
  */
 
+import { toStringOrUndefined, parseJsonSafely } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -25,24 +26,11 @@ const log = createLogger('shared/extractors/tiktok');
 
 type RawObject = Record<string, unknown>;
 
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
-}
-
 function toNumberOrUndefined(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'number') return value;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function parseJsonSafely(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 function readModernRouterData(doc?: Document): RawObject {

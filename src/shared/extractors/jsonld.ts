@@ -5,6 +5,7 @@
  * 从页面的 `<script type="application/ld+json">` 中读取 Product 结构化数据。
  */
 
+import { toStringOrUndefined, normalizeSrc } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -48,17 +49,6 @@ function findProductGraph(nodes: unknown[]): RawObject | null {
     }
   }
   return null;
-}
-
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
-}
-
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
 }
 
 function extractImages(product: RawObject): ProductImage[] {

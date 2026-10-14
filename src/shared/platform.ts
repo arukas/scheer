@@ -6,12 +6,10 @@
  * 2. HTML 指纹探测：按页面 script src / link href 识别
  *    ShopLine / NewShop / Shopify / WordPress / ShadowShop / ShopLazza / ShopBase / XShopPy / Amazon
  *
- * 历史上曾参考 PHP CrawlService.php 并发探测 Shopify .json 与 NewShop API，
- * 现已废弃（detectPlatformByApi 仅保留给单测），不再对未知站点主动发请求。
+ * 平台检测不对未知站点主动发请求。
  */
 
 import type { PlatformKey } from './schema';
-import { createLogger } from './logger';
 import { getConfig } from './storage';
 import { t } from './i18n';
 
@@ -21,10 +19,6 @@ export interface PageStatus {
   canExtract: boolean;
   reason: string;
 }
-
-const log = createLogger('shared/platform');
-
-const API_TIMEOUT_MS = 5000;
 
 const PRODUCT_PATH_SEGMENTS = ['products', 'product'];
 
@@ -204,74 +198,6 @@ export function detectPlatformByUrl(url: string): PlatformKey | null {
   } catch {
     return null;
   }
-}
-
-async function fetchJson(url: string, options?: RequestInit): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-  try {
-    log.debug('平台 API 探测请求', { url });
-    const res = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      credentials: 'same-origin',
-    });
-    log.debug('平台 API 探测响应', { url, status: res.status, ok: res.ok });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
-    log.debug('平台 API 探测异常', { url, error });
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * @deprecated 当前平台探测主流程不再主动调用店铺 API，避免在未知站点上产生多余请求。
- * 保留此函数仅用于历史兼容与单元测试，后续如重新启用需评估隐私与性能影响。
- */
-export async function detectPlatformByApi(url: string): Promise<PlatformKey | null> {
-  const { host, handle } = extractHandle(url);
-  if (!host || !handle) {
-    log.debug('无法从 URL 提取 host/handle，跳过 API 探测', { url });
-    return null;
-  }
-
-  const base = `https://${host}`;
-  const shopifyUrl = `${base}/products/${handle}.json`;
-  const newShopUrl = `${base}/api/store/products/${handle}`;
-
-  log.debug('开始平台 API 探测', { url, shopifyUrl, newShopUrl });
-
-  const [shopifyData, newShopData] = await Promise.all([
-    fetchJson(shopifyUrl),
-    fetchJson(newShopUrl),
-  ]);
-
-  // Shopify 返回 { product: ... }
-  if (
-    shopifyData &&
-    typeof shopifyData === 'object' &&
-    (shopifyData as Record<string, unknown>).product
-  ) {
-    log.info('API 探测命中 Shopify', { url, shopifyUrl });
-    return 'shopify';
-  }
-
-  // NewShop / wshop 返回包含 ID 的对象
-  if (
-    newShopData &&
-    typeof newShopData === 'object' &&
-    (newShopData as Record<string, unknown>).ID
-  ) {
-    log.info('API 探测命中 NewShop', { url, newShopUrl });
-    return 'newshop';
-  }
-
-  log.debug('API 探测未命中', { url, shopifyUrl, newShopUrl });
-  return null;
 }
 
 function extractScriptSrcs(html: string): string[] {

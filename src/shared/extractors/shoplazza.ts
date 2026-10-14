@@ -6,6 +6,7 @@
  * 3. 转换为通用 Product。
  */
 
+import { toStringOrUndefined, normalizeSrc } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -26,22 +27,11 @@ const API_TIMEOUT_MS = 10000;
 
 type RawObject = Record<string, unknown>;
 
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
-}
-
 function toNumberOrUndefined(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'number') return value;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
 }
 
 function extractProductIdFromDoc(doc?: Document): string {

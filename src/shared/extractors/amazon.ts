@@ -9,6 +9,7 @@
  * 纯 DOM 解析，不发起网络请求；移动端页面为有限兜底（尽力而为）。
  */
 
+import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
 import type { CreateProductPayload, ProductImage, ProductOption, ProductVariant } from '../schema';
 import { extractAmazonAsinFromUrl } from '../platform';
 import { createLogger } from '../logger';
@@ -39,27 +40,8 @@ interface VariantEntry {
 // 基础工具
 // ============================================================================
 
-function parseJsonSafely(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 function collapseWs(text: string): string {
   return text.replace(/[\s\xa0]+/g, ' ').trim();
-}
-
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
-}
-
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
 }
 
 /**

@@ -4,6 +4,7 @@
  * 请求 `/api/product/products.json?handle=<handle>`，失败时由调用方回退到 JSON-LD。
  */
 
+import { toStringOrUndefined, normalizeSrc } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -42,17 +43,6 @@ async function fetchShoplineProduct(url: string): Promise<unknown> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
-}
-
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
 }
 
 function convertTags(tags: unknown): string[] | undefined {

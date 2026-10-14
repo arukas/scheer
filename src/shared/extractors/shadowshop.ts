@@ -6,6 +6,7 @@
  * 中反序列化该对象，最后转换为通用 Product。
  */
 
+import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
 import type {
   CreateProductPayload,
   PlatformCode,
@@ -23,11 +24,6 @@ const log = createLogger('shared/extractors/shadowshop');
 
 type RawObject = Record<string, unknown>;
 
-function toStringOrUndefined(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return String(value);
-}
-
 function toNumberOrUndefined(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'number') return value;
@@ -35,25 +31,11 @@ function toNumberOrUndefined(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function normalizeSrc(src: string): string {
-  if (src.startsWith('http:') || src.startsWith('https:')) return src;
-  if (src.startsWith('//')) return `https:${src}`;
-  return src;
-}
-
 function joinImageUrl(baseUrl: string | undefined, path: string): string {
   if (!baseUrl) return normalizeSrc(path);
   const base = baseUrl.replace(/\/+$/, '');
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   return `${base}${normalizedPath}`;
-}
-
-function parseJsonSafely(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
