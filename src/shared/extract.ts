@@ -18,6 +18,7 @@ import { extractTiktokProduct } from './extractors/tiktok';
 import { extractAmazonProduct } from './extractors/amazon';
 import { extractAlibaba1688Product } from './extractors/alibaba1688';
 import { extractXshoppyProduct } from './extractors/xshoppy';
+import { extractMyShopageProduct } from './extractors/myshopage';
 import { extractJsonLdProduct } from './extractors/jsonld';
 
 const log = createLogger('shared/extract');
@@ -59,6 +60,8 @@ export async function extractProduct(
       return extractJsonLdProduct(url, 'wordpress', doc);
     case 'xshoppy':
       return extractXshoppyProduct(url, doc);
+    case 'myshopage':
+      return extractMyShopageProduct(url, doc);
     default:
       throw new Error(`暂不支持平台：${platform}`);
   }

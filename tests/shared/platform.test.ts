@@ -241,6 +241,23 @@ describe('detectPlatformByHtml', () => {
     expect(detectPlatformByHtml(html)).toBe('xshoppy');
   });
 
+  it('detects MyShopage by cdn.myshopage.com asset host', () => {
+    const html =
+      '<html><body><img src="https://cdn.myshopage.com/01da30cf-4fa0-484d-6f7c-414b1615bb00.jpg"></body></html>';
+    expect(detectPlatformByHtml(html)).toBe('myshopage');
+  });
+
+  it('detects MyShopage by file.myshopage.com gateway script', () => {
+    const html =
+      '<html><head><script>window.__NUXT__={config:{PAYMENT_GATEWAY_SCRIPT_URL:"https:\\u002F\\u002Ffile.myshopage.com\\u002Fjs\\u002Fmygateway.js"}};</script></head></html>';
+    expect(detectPlatformByHtml(html)).toBe('myshopage');
+  });
+
+  it('does not detect MyShopage by /_nuxt/ assets alone', () => {
+    const html = '<html><head><script src="/_nuxt/6b14604.modern.js"></script></head></html>';
+    expect(detectPlatformByHtml(html)).toBeNull();
+  });
+
   it('does not detect ShopLazza by C_SETTINGS alone', () => {
     const html = '<html><head><script>window.C_SETTINGS = {};</script></head></html>';
     expect(detectPlatformByHtml(html)).toBeNull();

@@ -38,6 +38,7 @@ Scheer 是一款面向多平台商品采集的 Chrome 扩展（Manifest V3）。
 | WordPress       |    ✅    | JSON-LD Product 结构化数据                   |
 | ShadowShop      |    ✅    | 内联 script 中的 `window.__INITIAL_STATE__`  |
 | 1688            |    ✅    | `window.context` 页面注水对象                |
+| MyShopage       |    ✅    | `window.__NUXT__.data[].info` 内联 payload   |
 
 > 评论采集、批量自动采集、列表页采集等将后续版本支持。
 
@@ -275,6 +276,7 @@ Content-Type: application/json
 | WordPress       | `wordpress`   |
 | ShadowShop      | `shadowshop`  |
 | 1688            | `alibaba1688` |
+| MyShopage       | `myshopage`   |
 
 > 旧后端可将 `newshop` 映射为 `wshop`。
 
@@ -308,6 +310,7 @@ scheer/
 - [`docs/debugging.md`](docs/debugging.md)：Popup / Content Script / Service Worker 与页面数据调试技巧。
 - [`docs/contributing.md`](docs/contributing.md)：新增平台抓取器、字段映射 checklist、提交前自检。
 - [`docs/platform-matrix.md`](docs/platform-matrix.md)：平台支持状态速查。
+- [`docs/1688-comparison-report.md`](docs/1688-comparison-report.md)：1688 页面采集与开放平台 API 的历史对比记录。
 
 ## 开发与测试
 

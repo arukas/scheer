@@ -77,13 +77,13 @@ async function onConnectClick() {
 
 ### debug / storage / platforms（本地偏好，一般不建议外部导入）
 
-| 字段                              | 约束                                                                                                                                                             |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `debug.enabled` / `debug.persist` | boolean                                                                                                                                                          |
-| `debug.maxEntries`                | int，50–5000                                                                                                                                                     |
-| `debug.level`                     | `"debug" \| "info" \| "warn" \| "error"`                                                                                                                         |
-| `storage.keep_history_days`       | int，0–3650                                                                                                                                                      |
-| `platforms`                       | object，key 限 `shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688`，value boolean；**整体替换**用户现有平台开关 |
+| 字段                              | 约束                                                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `debug.enabled` / `debug.persist` | boolean                                                                                                                                                                    |
+| `debug.maxEntries`                | int，50–5000                                                                                                                                                               |
+| `debug.level`                     | `"debug" \| "info" \| "warn" \| "error"`                                                                                                                                   |
+| `storage.keep_history_days`       | int，0–3650                                                                                                                                                                |
+| `platforms`                       | object，key 限 `shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688/myshopage`，value boolean；**整体替换**用户现有平台开关 |
 
 完整示例：
 
@@ -99,7 +99,7 @@ async function onConnectClick() {
 }
 ```
 
-平台映射须完整提供全部 11 个平台；显式 `false` 同时阻止状态展示、采集和后台创建，未提供映射的旧配置全部可用。`keep_history_days=0` 表示不限留存。
+平台映射须完整提供全部 12 个平台；显式 `false` 同时阻止状态展示、采集和后台创建，未提供映射的旧配置全部可用。`keep_history_days=0` 表示不限留存。
 
 旧配置中的 `retry`、`ui.notify_*`、`crawl.confirm_before_submit`、`storage.product_dedup_key` / `review_dedup_key` 已退役，导入/读取会忽略，不会实现重试、通知开关、提交前确认或去重。旧完整配置的其余有效字段继续导入，已有日志/历史不清空；只含退役字段的提议没有可导入项。
 

@@ -1,6 +1,6 @@
 # 平台支持状态矩阵
 
-本文档汇总 11 个目标平台的数据入口、实现状态与已知限制，供开发者快速查阅。
+本文档汇总 12 个目标平台的数据入口、实现状态与已知限制，供开发者快速查阅。
 
 > 状态说明：
 >
@@ -23,6 +23,7 @@
 | WordPress   | 自建站    | `application/ld+json` Product            | 否         | 已实现 | 明确单价才生成变体，缺价/范围价报错                                                           |
 | ShadowShop  | 自建站    | 内联 script `window.__INITIAL_STATE__`   | 否         | 已实现 | isolated world 读取不到全局对象时解析文本                                                     |
 | 1688        | 综合批发  | 内联 script `window.context` 注水对象    | 否         | 已实现 | 详情 HTML 走 detailUrl CDN 二次请求                                                           |
+| MyShopage   | SaaS 建站 | `window.__NUXT__.data[].info` 内联数据   | 否         | 已实现 | 需解析 Nuxt 2 函数式 payload，不执行页面脚本                                                  |
 
 ## 平台代码对照
 
@@ -41,6 +42,7 @@
 | WordPress   | `wordpress`   | `wordpress`          |
 | ShadowShop  | `shadowshop`  | `shadowshop`         |
 | 1688        | `alibaba1688` | `alibaba1688`        |
+| MyShopage   | `myshopage`   | `myshopage`          |
 
 > 发送层如需兼容旧 PHP，可将 `newshop` 转为 `wshop`。
 
@@ -132,6 +134,19 @@
   - 价格为批发阶梯价，SKU 级取 `discountPrice ?? price`；原始 `price` 更高时输出为划线价
   - 件重 `productPackInfo.fields.unitWeight` 单位为 kg，转克重乘 1000
   - 商品属性（`offerDetail.featureAttributes`）渲染为 `<table>` 拼在详情 HTML 前；与规格维度同名的项（如 颜色/适合身高）剔除，避免与 options 重复
+
+### MyShopage
+
+- **入口**：内联 script 中的 `window.__NUXT__=(function(a,b,…){…}(…))`，商品位于 `data[].info`。
+- **读取方式**：content script 读 script 文本，用受限的字面量解析器还原返回值（支持参数引用、嵌套对象/数组、`\uXXXX` 转义）；不执行页面脚本，不使用 `eval` / `new Function`。
+- **平台识别**：页面引用 `cdn.myshopage.com` 或 `file.myshopage.com`（支付脚本 `js/mygateway.js`）。`/_nuxt/` 只是 Nuxt 通用特征，不能单独作为指纹。
+- **注意**：
+  - `info.combines` 为变体，`option1/option2/option3` 与 `info.options` 按位置对齐；仅保留 `status === "ACTIVE"`（全部非 ACTIVE 时不过滤）
+  - 售价取 `combine.price`，划线价取 `combine.marketPrice`；单规格缺变体原价时回退到商品级 `marketPrice`
+  - 图片取 `info.imgCollection.items`（按 `sortOrder` 排序），主图回退 `info.file`；variant 通过 `collItemId` → `itemId` 关联 `source_image_id`
+  - 描述取 `info.description ?? info.mobileDescription`，清洗 `data-src` / `data-original` 与协议相对 URL
+  - `tags` 取 `info.tags[].name`，`vendor` 取 `info.brand.name`，`product_type` 取首个分类名
+  - 店铺常见 Cloudflare 托管质询，扩展在用户浏览器内运行不受影响
 
 ### WordPress / ShadowShop
 

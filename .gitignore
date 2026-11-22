@@ -36,3 +36,4 @@ Thumbs.db
 
 # Extension signing keys（manifest key 私钥，绝不入库）
 *.pem
+.alma-snapshots

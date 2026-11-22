@@ -4,7 +4,8 @@
  * 探测流程：
  * 1. URL 规则初筛：TikTok / myshopify.com / Amazon / 1688
  * 2. HTML 指纹探测：按页面 script src / link href 识别
- *    ShopLine / NewShop / Shopify / WordPress / ShadowShop / ShopLazza / ShopBase / XShopPy / Amazon
+ *    ShopLine / NewShop / Shopify / WordPress / ShadowShop / ShopLazza / ShopBase / XShopPy /
+ *    MyShopage / Amazon
  *
  * 平台检测不对未知站点主动发请求。
  */
@@ -276,6 +277,11 @@ export function detectPlatformByHtml(html: string): PlatformKey | null {
   // XShopPy：自托管资源路径 /liquid/buyer/
   if (srcs.some((src) => src.includes('/liquid/buyer/'))) {
     return 'xshoppy';
+  }
+
+  // MyShopage：图片/支付脚本统一走 cdn/file.myshopage.com
+  if (html.includes('cdn.myshopage.com') || html.includes('file.myshopage.com')) {
+    return 'myshopage';
   }
 
   // Amazon：页面引用其 CDN 资源或 UI 框架（放在最后，避免抢占其它平台指纹）

@@ -25,6 +25,7 @@ export const PLATFORM_KEYS = [
   'shadowshop',
   'amazon',
   'alibaba1688',
+  'myshopage',
 ] as const;
 
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];

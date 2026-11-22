@@ -54,10 +54,11 @@
 | **ShadowShop**  | 自建站    | 脚本 host 含 storedfilezone.com / plfaib.com            |
 | **Amazon**      | 综合电商  | 商品 DOM 与 twister 内联数据                            |
 | **1688**        | 综合批发  | 内联 script 的 window.context 注水数据                  |
+| **MyShopage**   | SaaS 建站 | 内联 script 的 window.**NUXT**.data[].info              |
 
-> ⚠️ **以上 11 个平台各自独立，互不共用抓取逻辑。** 不要假设 NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / WordPress / ShadowShop 兼容 Shopify 的接口或 DOM。既有 PHP 参考项目已覆盖 `Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza` 6 个平台；`TikTok / WordPress / ShadowShop` 是本扩展新增适配或识别项。
+> ⚠️ **以上 12 个平台各自独立，互不共用抓取逻辑。** 不要假设 NewShop / ShopBase / ShopLine / XShopPy / ShopLazza / WordPress / ShadowShop / MyShopage 兼容 Shopify 的接口或 DOM。既有 PHP 参考项目已覆盖 `Shopify / NewShop / ShopBase / ShopLine / XShopPy / ShopLazza` 6 个平台；`TikTok / WordPress / ShadowShop / MyShopage` 是本扩展新增适配或识别项。
 
-### 2.2 十一个独立抓取器 / 识别器
+### 2.2 十二个独立抓取器 / 识别器
 
 每个平台是一个独立抓取器，各自维护：**平台识别规则、数据获取入口、商品字段转换、评论采集方式**。抓取器之间不继承、不共用 Shopify 假设。
 
@@ -74,6 +75,7 @@
 | **ShadowShop**  | ✅ **HTML 识别**：脚本 host 含 `storedfilezone.com` 或 `plfaib.com` 即识别为 ShadowShop；采集读 `window.__INITIAL_STATE__` 注水对象                                                                   | v2                 |
 | **Amazon**      | ✅ 商品 DOM + twister 内联数据；不请求网络                                                                                                                                                            | v2                 |
 | **1688**        | ✅ 内联 script window.context 数据；可选 CDN 详情请求 10 秒超时后降级                                                                                                                                 | v2                 |
+| **MyShopage**   | ✅ **DOM 注水数据**：内联 script 的 `window.__NUXT__`（Nuxt 2 函数式 payload）→ `data[].info`；content script 用受限字面量解析器还原，不执行页面脚本                                                  | v2                 |
 
 > 评论入口全部延后到 v2。
 
@@ -86,7 +88,7 @@
 | 机制                           | 适用平台                                                                                                                                 | 实现要点                                                                                                                                                                                                                        |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **API 请求（GET / POST）**     | NewShop（GET `/api/store/products/<handle>`）、Shopify（GET `/products/<handle>.json`）、XShopPy（**POST** `/buyer/product/pop-detail`） | 从 DOM / URL 取得 id / handle → 构造 API 请求 → content script 内 `fetch`（同源，自动带页面 cookie）。XShopPy 按参考项目使用 `Content-Type: application/json`，JSON body 为 `{ "product_id": id }`。                            |
-| **页面注水数据**               | ShopBase、ShadowShop、1688                                                                                                               | 从 DOM script 文本解析；isolated world 不可直接读取页面 MAIN world 的 window，当前不注入桥接。                                                                                                                                  |
+| **页面注水数据**               | ShopBase、ShadowShop、1688、MyShopage                                                                                                    | 从 DOM script 文本解析；isolated world 不可直接读取页面 MAIN world 的 window，当前不注入桥接。                                                                                                                                  |
 | **DOM 内嵌 JSON script**       | TikTok（`script#__MODERN_ROUTER_DATA__`）                                                                                                | 直接从 DOM 读取 script text，`JSON.parse` 后从 `loaderData` 中找 PDP 节点。                                                                                                                                                     |
 | **XHR / fetch 拦截（未实现）** | 后续确有需要的平台                                                                                                                       | 当前没有此入口；不作为现有采集器的通用回退。                                                                                                                                                                                    |
 | **静态 DOM / JSON-LD**         | 兜底                                                                                                                                     | isolated world 内直接 `document.querySelector` / 读 `<script type="application/ld+json">`。                                                                                                                                     |
@@ -99,7 +101,7 @@
 - XShopPy：详情 HTML 里图片 `data-original` → `src`。
 - NewShop：图片 `type` 由 `media_content_type` 判断，非 `video` 为 `"image"`，`video` 为 `"video"`。
 
-> 当前实现没有 MAIN world 桥或 XHR 拦截器：ShopBase/ShadowShop/1688 等解析 DOM script 文本，ShopLine 请求同源 API。只有今后某个平台确实需要页面 JS 变量且没有可用 DOM/API 数据时，才另行设计受控桥接。
+> 当前实现没有 MAIN world 桥或 XHR 拦截器：ShopBase/ShadowShop/1688/MyShopage 等解析 DOM script 文本，ShopLine 请求同源 API。只有今后某个平台确实需要页面 JS 变量且没有可用 DOM/API 数据时，才另行设计受控桥接。
 
 ### 2.4 TikTok Shop 特性
 
@@ -153,7 +155,7 @@ v1 只内置商品采集；评论采集等待 v2。插件监控符合 URL 规则
 │   ┌─────────────────────────────────────────────────────────┐   │
 │   │                Content Script(s)                         │   │
 │   │  ┌────────────────────────────────────────────────────┐  │   │
-│   │  │  11 个独立抓取器（Shopify / NewShop / ShopBase /    │  │   │
+│   │  │  12 个独立抓取器（Shopify / NewShop / ShopBase /    │  │   │
 │   │  │   ShopLine / XShopPy / ShopLazza / TikTok /         │  │   │
 │   │  │   WordPress / ShadowShop / Amazon / 1688，          │  │   │
 │   │  │   另有 JSON-LD 兜底抓取器）                         │  │   │
@@ -193,11 +195,11 @@ v1 只内置商品采集；评论采集等待 v2。插件监控符合 URL 规则
 3. **DOM 选择器**（兜底）
    - 平台特定的 CSS 选择器（规则以 JSON 数据形式维护）
 
-### 4.2 抓取器结构（11 个，各自独立）
+### 4.2 抓取器结构（12 个，各自独立）
 
 每个平台一个抓取器，内部职责：
 
-- **平台识别**：URL host → 平台特征指纹，区分 11 个平台、互不混淆；
+- **平台识别**：URL host → 平台特征指纹，区分 12 个平台、互不混淆；
 - **商品采集**：按本平台的数据入口提取，输出**通用 Product 对象**（见 §6.1）；
 - **评论采集**：v2 再做；v1 不实现；
 - **字段转换**：本平台原始字段 → 通用 schema，规则与参考项目的 crawler 分支对齐（见 §7）。
@@ -289,7 +291,7 @@ Content-Type: application/json
 ```jsonc
 {
   // 以下外层字段不入商品三表，后端写采集日志
-  "platform": "shopify",            // (采) shopify|newshop|shopbase|shopline|xshoppy|shoplazza|tiktok|wordpress|shadowshop|amazon|alibaba1688
+  "platform": "shopify",            // (采) shopify|newshop|shopbase|shopline|xshoppy|shoplazza|tiktok|wordpress|shadowshop|amazon|alibaba1688|myshopage
   "source_url": "https://...",       // (采) 当前商品页 URL
   "source_product_id": "123456789",  // (采) 平台商品 ID；可为空
 
@@ -394,7 +396,7 @@ v1 不定义。评论等待 v2。
     "review_max_pages": 5, // v2 占位
   },
   "platforms": {
-    // 平台开关，导入须完整提供全部 11 个平台；显式 false 拒绝采集/创建
+    // 平台开关，导入须完整提供全部 12 个平台；显式 false 拒绝采集/创建
     "shopify": true,
     "newshop": true,
     "shopbase": true,
@@ -406,6 +408,7 @@ v1 不定义。评论等待 v2。
     "shadowshop": true,
     "amazon": true,
     "alibaba1688": true,
+    "myshopage": true,
   },
   "storage": {
     "keep_history_days": 30, // 0 表示不限留存
@@ -464,6 +467,7 @@ v1 不定义。评论等待 v2。
 | XShopPy   | `/buyer/product/pop-detail` 成功后取返回 `data`：`title=data.title`，`handle=data.handler`，`description_html=data.body_html`（清洗 `data-original` 图片、`//` 开头协议相对 URL 补 `https:`）；`vendor/product_type/tags/published_scope` 一律不提交（置空） | `attribute`：`name=specName`，`values=specItems`，`position` 从 1 顺序编号；无规格则默认 `Title / Default Title`                         | `default_image` 优先放首位，`images[]` 按 `file_id` 去重；`src=file_preview`，`source_image_id=file_id`，position 重排，type 默认 `image` | `sku_list`：`sku=sku_code`，`barcode=upc`，`grams/weight/weight_unit` 透传，`price/compare_at_price` 格式化为两位小数字符串；`spec` JSON 按 option name 填 `options`；variant 图片取 `sku.image.file_id ?? sku.image_id`，必须存在于 images 列表否则丢弃；`title` 空回退 `Default Title`；无 `sku_list` 时用商品级 `price` 生成单个 `Default Title` variant；单 variant 无 options 时强制 `Default Title` |
 | ShopLazza | API `data.product` 取 Product 白名单；`description_html` 优先 DOM `.product-info__desc-tab-content` 清洗结果，否则 `meta_description`                                                                                                                        | 删除 option 的 `id`；无规格则默认 `Title / Default Title`                                                                                | API 图片 `src` 前补 `https:`，position 重排，type 默认 `image`                                                                            | `weight` 空则 `0`；单 variant 且无 `options` 时设 `Default Title`；variant image 按 `https:` + `image.src` 映射到图片                                                                                                                                                                                                                                                                                     |
 | TikTok    | `product_model.name` → `title`；`handle` 从 URL 的 `product/products/pdp` 后一段取，若是 18-20 位纯数字则用 title slug；`description_html` 由 `product_properties` 表格 + `description` block HTML 组合                                                      | `sale_properties`：`name=property_name`，`values=property_values[].property_value_name`，position 重排                                   | `product_model.images[].url_list[0]` → `src`，去掉 query，position 重排，type 默认 `image`                                                | `skus`：`sku=sku_name`；`property_pairs[].sku_property_value_name` → `options`；title 用规格值 `/` 拼接；价格从 `promotion_model.promotion_product_price.skus_price` 取 `seller_subtotal_deduction`；`compare_at_price=price / discount_decimal`；无有效规格时生成 `Default Title`                                                                                                                        |
+| MyShopage | `data[].info`：`title=name`，`handle=handle`，`description_html=description ?? mobileDescription`（清洗 `data-src`/`data-original` 与协议相对 URL）；`vendor=brand.name`，`product_type=首个 categories[].name`，`tags=tags[].name`                          | `options`：`name/values` 透传，position 从 1 顺序编号；无规格则默认 `Title / Default Title`                                              | `imgCollection.items` 按 `sortOrder` 排序，`src=file.url ?? link`，`source_image_id=itemId`；无图集回退 `info.file`                       | `combines`：`title/option1..3/price/marketPrice/sku/weight`；仅保留 `status === "ACTIVE"`（全部非 ACTIVE 时不过滤）；`compare_at_price=marketPrice`，单规格缺变体原价时回退商品级 `marketPrice`；variant 图片按 `collItemId` → `itemId` 关联；`weight_unit=g`；无 `combines` 时用商品级 `price` 生成 `Default Title`                                                                                      |
 
 ### 7.3 平台代码
 
@@ -482,10 +486,11 @@ v1 不定义。评论等待 v2。
 | ShadowShop | `shadowshop`  |
 | Amazon     | `amazon`      |
 | 1688       | `alibaba1688` |
+| MyShopage  | `myshopage`   |
 | Internal   | `内部服务`    |
 | Unknown    | `未知平台`    |
 
-扩展内部建议仍使用小写英文 key（`shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688`）；提交给后端时如需兼容旧 PHP，可在发送层把 NewShop 转为 `wshop`。
+扩展内部建议仍使用小写英文 key（`shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688/myshopage`）；提交给后端时如需兼容旧 PHP，可在发送层把 NewShop 转为 `wshop`。
 
 ### 7.4 参考项目里的服务端专属路径
 
@@ -679,7 +684,7 @@ Authorization: Bearer <secret>
 ## 14. 风险与建议
 
 - **凭据安全**：只保存后端密钥，不保存账号密码。
-- **11 个平台各自独立适配**：每个平台的数据入口、DOM 结构都需逐站实测，不能套用 Shopify；v1 工作量 = 11 个商品抓取器。
+- **12 个平台各自独立适配**：每个平台的数据入口、DOM 结构都需逐站实测，不能套用 Shopify；v1 工作量 = 12 个商品抓取器。
 - **评论碎片化（v2）**：各平台评论来源不统一（平台原生 or 第三方 App），第三方评论 App 每多支持一个 = 一份额外子规则；v2 初期每个平台先打通"原生 / 最高频的一种"即可。
 - **TikTok**：依赖 DOM 内 `script#__MODERN_ROUTER_DATA__`；如果页面被安全校验或区域限制替换内容，需要返回明确失败原因。
 - **MV3 寿命**：所有状态必须持久化。
@@ -700,7 +705,7 @@ scheer/
 │   ├── bridge/              # 网页配置提议
 │   └── import/              # 扩展确认窗口
 ├── src/shared/
-│   ├── extractors/          # 11 个独立采集器与 helpers.ts
+│   ├── extractors/          # 12 个独立采集器与 helpers.ts
 │   ├── extract.ts           # 分发与平台开关检查
 │   ├── platform.ts          # URL/HTML 检测，无主动 API 探测
 │   ├── schema.ts
@@ -726,7 +731,7 @@ scheer/
 
 | 层           | 选型             | 理由                                                                               |
 | ------------ | ---------------- | ---------------------------------------------------------------------------------- |
-| **语言**     | TypeScript       | products / variants / images / Config 定义为类型；11 个抓取器 + 字段映射复用、防错 |
+| **语言**     | TypeScript       | products / variants / images / Config 定义为类型；12 个抓取器 + 字段映射复用、防错 |
 | **扩展框架** | WXT              | 专为浏览器扩展设计，原生支持 MV3、HMR、`manifest.json` 自动生成、多浏览器构建      |
 | **构建**     | Vite（WXT 内置） | 快速 HMR 与打包                                                                    |
 | **UI**       | React            | Popup / Options 表单                                                               |

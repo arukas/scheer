@@ -18,6 +18,7 @@ src/shared/extractors/
 ├── shadowshop.ts
 ├── amazon.ts
 ├── alibaba1688.ts
+├── myshopage.ts      # Nuxt 2 内联 payload（受限字面量解析）
 ├── jsonld.ts         # JSON-LD 兜底采集器（WordPress 等）
 └── helpers.ts        # 仅共享语义相同的字符串/JSON/协议相对 URL 工具
 ```
