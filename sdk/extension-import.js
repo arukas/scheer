@@ -12,7 +12,7 @@
  * - 通过隐藏 iframe 加载扩展的 bridge.html，以 BRIDGE_READY 作为安装/可用握手信号；
  * - resolve 仅表示"扩展已接收请求并弹出确认窗口"，不代表用户已确认导入；
  * - 未安装扩展 / Extension ID 错误 / CSP 拦截 iframe 时，统一在 timeout 后 reject。
- * - config 字段为 Scheer 扩展配置（Config）的子集，未提供的字段保持用户当前值。
+ * - config 为 Scheer 配置子集，或其 UTF-8 JSON 的 Base64 字符串；未提供字段保持当前值。
  */
 
 const PROTOCOL = 'scheer-config-import';

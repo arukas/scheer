@@ -153,14 +153,14 @@ permissions、background、action、content_scripts 等字段。
 
 # 5. 通信协议：Extension Import Protocol v1
 
-| **字段**  | **类型** | **要求**   | **说明**                                                               |
-| --------- | -------- | ---------- | ---------------------------------------------------------------------- |
-| protocol  | string   | 必填       | 固定值，例如 "extension-config-import"                                 |
-| version   | number   | 必填       | 当前固定为 1                                                           |
-| type      | string   | 必填       | REQUEST_CONFIG_IMPORT / BRIDGE_READY / IMPORT_REQUEST_ACCEPTED / ERROR |
-| requestId | string   | 必填       | 调用方生成 UUID；用于去重与日志关联                                    |
-| timestamp | number   | 必填       | Date.now() 毫秒时间戳                                                  |
-| config    | object   | 请求时必填 | 仅允许项目定义的可导入字段                                             |
+| **字段**  | **类型**        | **要求**   | **说明**                                                               |
+| --------- | --------------- | ---------- | ---------------------------------------------------------------------- |
+| protocol  | string          | 必填       | 固定值，例如 "extension-config-import"                                 |
+| version   | number          | 必填       | 当前固定为 1                                                           |
+| type      | string          | 必填       | REQUEST_CONFIG_IMPORT / BRIDGE_READY / IMPORT_REQUEST_ACCEPTED / ERROR |
+| requestId | string          | 必填       | 调用方生成 UUID；用于去重与日志关联                                    |
+| timestamp | number          | 必填       | Date.now() 毫秒时间戳                                                  |
+| config    | object / string | 请求时必填 | 配置对象或 UTF-8 JSON 的 Base64；仅允许项目定义的可导入字段            |
 
 **请求示例**
 

@@ -5,8 +5,10 @@ import type { CreateProductResponse } from '../../src/shared/messaging';
 import type { Config, TokenStatus } from '../../src/shared/schema';
 import type { PageStatus } from '../../src/shared/platform';
 import { serverConfigKey, validateServerReady } from '../../src/shared/config';
+import { getPlatformDisplayName } from '../../src/shared/platform-labels';
+import { getBrandName } from '../../src/shared/ui';
 import { classifyTokenStatus } from '../../src/shared/token-status';
-import { localizeDocument, t } from '../../src/shared/i18n';
+import { localizeDocument, setLanguage, t } from '../../src/shared/i18n';
 import './style.css';
 
 localizeDocument('popupDocumentTitle');
@@ -128,6 +130,8 @@ export function Popup() {
           currentConfig !== null &&
           JSON.stringify(currentConfig.platforms) !== JSON.stringify(cfg.platforms);
         currentConfig = cfg;
+        setLanguage(cfg.ui.language ?? 'auto');
+        localizeDocument('popupDocumentTitle', getBrandName(cfg));
         setConfig(cfg);
         if (platformsChanged) void refreshPage();
         if (changed || forceToken) void refreshTokenStatus();
@@ -244,9 +248,16 @@ export function Popup() {
   }
 
   const configReady = Boolean(config && isServerConfigReady(config));
+  const platformName = status?.platform
+    ? getPlatformDisplayName(status.platform, config ?? undefined)
+    : null;
   const currentStatus =
     status?.platform && config?.platforms?.[status.platform] === false
-      ? { ...status, canExtract: false, reason: t('platformDisabled', status.platform) }
+      ? {
+          ...status,
+          canExtract: false,
+          reason: t('platformDisabled', platformName ?? status.platform),
+        }
       : status;
 
   const canCreate = configReady && hasHostPermission && currentStatus?.canExtract;
@@ -256,7 +267,7 @@ export function Popup() {
   return (
     <div className="popup">
       <header className="popup-header">
-        <h1 className="popup-title">Scheer</h1>
+        <h1 className="popup-title">{getBrandName(config ?? undefined)}</h1>
         <div className="popup-header-actions">
           <span className={`popup-badge ${configReady ? 'ready' : 'not-ready'}`}>
             {t(configReady ? 'configured' : 'notConfigured')}
@@ -273,7 +284,7 @@ export function Popup() {
           <div className="popup-status">
             <div className="popup-row">
               <span className="popup-label">{t('platform')}</span>
-              <span className="popup-value">{currentStatus.platform ?? t('unknown')}</span>
+              <span className="popup-value">{platformName ?? t('unknown')}</span>
             </div>
             <div className="popup-row">
               <span className="popup-label">{t('extractionStatus')}</span>

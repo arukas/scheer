@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, DEBUG_LOG_LEVELS, PLATFORM_KEYS } from './schema';
+import { DEFAULT_CONFIG, DEBUG_LOG_LEVELS, PLATFORM_KEYS, UI_LANGUAGES } from './schema';
 import type { Config, ServerConfig, ImportedConfig, DebugLogLevel, PlatformKey } from './schema';
 
 export function isAbsoluteUrl(url: string): boolean {
@@ -37,9 +37,10 @@ export function requestOriginsChanged(current: ServerConfig, next: ServerConfig)
 export class ConfigError extends Error {
   constructor(
     public code: 'INVALID_CONFIG' | 'INVALID_FIELD' | 'EMPTY_CONFIG',
-    message: string
+    message: string,
+    options?: ErrorOptions
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ConfigError';
   }
 }
@@ -123,6 +124,7 @@ function asEndpoint(value: unknown, field: string): string {
 // 白名单之内但值非法时抛 ConfigError（调用方可获得具体字段错误）。
 
 type CrawlConfig = Config['crawl'];
+type UiConfig = Config['ui'];
 type DebugConfig = Config['debug'];
 
 function sanitizeServer(
@@ -211,6 +213,39 @@ function sanitizeCrawl(input: Record<string, unknown>): Partial<CrawlConfig> {
   return out;
 }
 
+function sanitizeUi(input: Record<string, unknown>): Partial<UiConfig> {
+  const out: Partial<UiConfig> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (value === undefined) continue;
+    switch (key) {
+      case 'language':
+        out.language = asLiteral(value, 'ui.language', UI_LANGUAGES);
+        break;
+      case 'brand_name':
+        out.brand_name = asString(value, 'ui.brand_name', 40, true).trim();
+        break;
+      case 'platform_labels': {
+        if (!isPlainObject(value)) fail('ui.platform_labels: expected object');
+        const labels: Partial<Record<PlatformKey, string>> = {};
+        for (const [platform, label] of Object.entries(value)) {
+          if (!(PLATFORM_KEYS as readonly string[]).includes(platform)) continue;
+          labels[platform as PlatformKey] = asString(
+            label,
+            `ui.platform_labels.${platform}`,
+            40,
+            true
+          ).trim();
+        }
+        if (Object.keys(labels).length > 0) out.platform_labels = labels;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
 function sanitizeDebug(input: Record<string, unknown>): Partial<DebugConfig> {
   const out: Partial<DebugConfig> = {};
   for (const [key, value] of Object.entries(input)) {
@@ -256,6 +291,9 @@ function sanitizeStorage(input: Record<string, unknown>): Partial<NonNullable<Co
       case 'keep_history_days':
         out.keep_history_days = asInt(value, 'storage.keep_history_days', 0, 3650);
         break;
+      case 'max_history_items':
+        out.max_history_items = asInt(value, 'storage.max_history_items', 0, 10000);
+        break;
       default:
         break;
     }
@@ -294,6 +332,12 @@ function sanitizeConfig(input: unknown, allowUnconfigured: boolean): ImportedCon
   const crawl = pickSection(input, 'crawl', sanitizeCrawl);
   if (crawl) out.crawl = crawl as Partial<CrawlConfig>;
 
+  // 旧版本曾把 ui 当作退役字段忽略，null 需继续按无配置处理。
+  if (input.ui !== null) {
+    const ui = pickSection(input, 'ui', sanitizeUi);
+    if (ui) out.ui = ui as Partial<UiConfig>;
+  }
+
   const debug = pickSection(input, 'debug', sanitizeDebug);
   if (debug) out.debug = debug as Partial<DebugConfig>;
 
@@ -323,6 +367,14 @@ export function mergeWithDefaultConfig(stored: Config): Config {
     ...supported,
     server: { ...DEFAULT_CONFIG.server, ...supported.server },
     crawl: { ...DEFAULT_CONFIG.crawl, ...supported.crawl },
+    ui: {
+      ...DEFAULT_CONFIG.ui,
+      ...supported.ui,
+      platform_labels: {
+        ...DEFAULT_CONFIG.ui.platform_labels,
+        ...supported.ui?.platform_labels,
+      },
+    },
     debug: { ...DEFAULT_CONFIG.debug, ...supported.debug },
     storage: { ...DEFAULT_CONFIG.storage!, ...supported.storage },
   };
@@ -347,6 +399,14 @@ export function mergeImportedConfig(current: Config, imported: ImportedConfig): 
     ...imported,
     server: { ...current.server, ...imported.server },
     crawl: { ...current.crawl, ...imported.crawl },
+    ui: {
+      ...current.ui,
+      ...imported.ui,
+      platform_labels: {
+        ...current.ui?.platform_labels,
+        ...imported.ui?.platform_labels,
+      },
+    },
     debug: { ...current.debug, ...imported.debug },
     platforms: imported.platforms ?? current.platforms,
     storage: mergeOptionalNested(current.storage, imported.storage),
@@ -363,18 +423,35 @@ export function mergeImportedConfig(current: Config, imported: ImportedConfig): 
 }
 
 export function sanitizeImportedConfig(input: unknown): ImportedConfig {
+  if (typeof input === 'string') return parseImportedConfigText(input);
   return sanitizeConfig(input, false);
 }
 
+const MAX_IMPORT_TEXT_LENGTH = 65_536;
+
 export function parseImportedConfigText(text: string): ImportedConfig {
+  if (text.length > MAX_IMPORT_TEXT_LENGTH) {
+    throw new ConfigError(
+      'INVALID_CONFIG',
+      `config text exceeds max length ${MAX_IMPORT_TEXT_LENGTH}`
+    );
+  }
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.trim());
-  } catch {
-    const bytes = Uint8Array.from(atob(text.replace(/\s/g, '')), (char) => char.charCodeAt(0));
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
+    const trimmed = text.trim();
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      const bytes = Uint8Array.from(atob(trimmed.replace(/\s/g, '')), (char) => char.charCodeAt(0));
+      parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    }
+  } catch (err) {
+    throw new ConfigError('INVALID_CONFIG', 'config must be JSON text or Base64-encoded JSON', {
+      cause: err,
+    });
   }
-  return sanitizeImportedConfig(parsed);
+  return sanitizeConfig(parsed, false);
 }
 
 /** 正式保存允许未配置后端；非空地址仍需合法。 */

@@ -176,6 +176,19 @@ describe('background request boundaries', () => {
     background.main();
   });
 
+  it('accepts Base64 configuration through the bridge import flow', async () => {
+    const encoded = btoa(
+      JSON.stringify({
+        server: { base: 'https://api.example.test', secret: 'base64-secret' },
+      })
+    );
+
+    expect(await propose(encoded)).toEqual({ success: true });
+    expect(values[pendingKey]).toMatchObject({
+      config: { server: { base: 'https://api.example.test', secret: 'base64-secret' } },
+    });
+  });
+
   it('serializes concurrent imports and stores pending before opening the sole window', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -382,6 +395,58 @@ describe('background request boundaries', () => {
       success: false,
       error: 'config storage unavailable',
     });
+  });
+
+  it('reinjects a missing content script and retries the page status request', async () => {
+    const executeScript = vi.fn().mockResolvedValue([]);
+    Object.assign(chrome, { scripting: { executeScript } });
+    vi.mocked(chrome.tabs.sendMessage)
+      .mockRejectedValueOnce(new Error('Receiving end does not exist'))
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce(pageStatus);
+
+    expect(await request({ type: 'GET_PAGE_STATUS' })).toMatchObject(pageStatus);
+    expect(executeScript).toHaveBeenCalledWith({
+      target: { tabId: 1 },
+      files: ['content-scripts/content.js'],
+    });
+    expect(chrome.tabs.sendMessage).toHaveBeenNthCalledWith(2, 1, { type: 'PING' });
+    expect(chrome.tabs.sendMessage).toHaveBeenNthCalledWith(3, 1, {
+      type: 'GET_PAGE_STATUS',
+    });
+  });
+
+  it('uses HTML fingerprint detection for product pages when content messaging fails', async () => {
+    const executeScript = vi.fn().mockResolvedValue([
+      {
+        result: '<html><head><link href="https://example.com/wp-content/theme.css"></head></html>',
+      },
+    ]);
+    Object.assign(chrome, { scripting: { executeScript } });
+    vi.mocked(chrome.tabs.sendMessage).mockRejectedValue(new Error('content unavailable'));
+
+    expect(await request({ type: 'GET_PAGE_STATUS' })).toMatchObject({
+      url: pageStatus.url,
+      platform: 'wordpress',
+      canExtract: true,
+    });
+    expect(executeScript).toHaveBeenCalledOnce();
+  });
+
+  it('skips the HTML fallback for non-product pages when content messaging fails', async () => {
+    const executeScript = vi.fn().mockRejectedValue(new Error('scripting unavailable'));
+    Object.assign(chrome, { scripting: { executeScript } });
+    vi.mocked(chrome.tabs.query).mockResolvedValue([
+      { id: 1, url: 'https://example.com/' } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(chrome.tabs.sendMessage).mockRejectedValue(new Error('content unavailable'));
+
+    expect(await request({ type: 'GET_PAGE_STATUS' })).toMatchObject({
+      url: 'https://example.com/',
+      platform: null,
+      canExtract: false,
+    });
+    expect(executeScript).not.toHaveBeenCalled();
   });
 
   it('blocks status and creation when a stale content script reports a disabled platform as available', async () => {

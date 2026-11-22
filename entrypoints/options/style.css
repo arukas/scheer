@@ -79,9 +79,22 @@ body {
   color: var(--color-text);
 }
 
-.options-input:focus {
-  outline: none;
+.options-input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
   border-color: var(--color-primary);
+}
+
+.options-language {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  padding: 0;
+  border: 0;
+}
+
+.options-language .options-label {
+  margin-bottom: var(--space-sm);
 }
 
 .options-input.textarea {

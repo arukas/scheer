@@ -136,6 +136,20 @@ npm run zip
 
 产物位于 `dist/chrome-mv3/`，`npm run zip` 会生成 `dist/scheer-<version>-<git-hash>-<buildtime>-chrome.zip`，可直接分发给客户。生产构建会禁用 HMR 并进行代码压缩。
 
+## GitHub Release 自动构建
+
+`.github/workflows/release.yml` 会在 GitHub Release **发布时**自动运行，包括从草稿发布正式版和预发布版。工作流使用 Node.js 24，依次执行 ESLint、TypeScript、全部单元测试、网站翻译检查和 Chrome ZIP 构建，然后将产物上传为该 Release 的 `scheer-<version>-chrome.zip`。重复运行工作流会替换同名 Release 产物，不会上传到 S3/OSS。
+
+使用流程：
+
+1. 将工作流合并到仓库默认分支 `master`，并更新、提交 `package.json` 中的版本号。
+2. 创建并推送 `v<version>` tag，例如 `package.json` 为 `0.3.1` 时使用 `v0.3.1`。
+3. 基于该 tag 创建并发布 GitHub Release。仅保存草稿不会触发；发布后再到 Actions 页面查看构建结果。
+
+Release tag 必须与 `package.json` 版本完全一致并带 `v` 前缀，否则工作流会在构建前失败，避免把错误版本传到 Release。工作流使用自动提供的 `GITHUB_TOKEN`，无需配置个人访问令牌。
+
+如果 ZIP 私分发需要固定 Extension ID，在仓库 **Settings → Secrets and variables → Actions → Variables** 中添加 `SCHEER_EXTENSION_KEY`，值为下节生成的**公钥**，不要把私钥放入 GitHub。未设置时仍正常构建，但已解压扩展的 ID 不会由该公钥固定。商店渠道如需单独构建，仍按前述约定不要注入该变量。
+
 ## 固定 Extension ID（外部配置导入）
 
 「外部配置导入」功能要求接入方配置稳定的 Extension ID。

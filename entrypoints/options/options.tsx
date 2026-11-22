@@ -2,18 +2,19 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { sendMessage } from '../../src/shared/messaging';
 import type { Config, DebugLogs } from '../../src/shared/schema';
-import { DEBUG_LOG_LEVELS } from '../../src/shared/schema';
+import { DEBUG_LOG_LEVELS, DEFAULT_CONFIG, UI_LANGUAGES } from '../../src/shared/schema';
 import {
   getServerTargets,
   mergeImportedConfig,
   parseImportedConfigText,
 } from '../../src/shared/config';
-import { localizeDocument, t } from '../../src/shared/i18n';
+import { getBrandName } from '../../src/shared/ui';
+import { localizeDocument, setLanguage, t } from '../../src/shared/i18n';
 import './style.css';
 
 localizeDocument('optionsDocumentTitle');
 
-function Options() {
+export function Options() {
   const [config, setConfig] = useState<Config | null>(null);
   const [logs, setLogs] = useState<DebugLogs | null>(null);
   const [status, setStatus] = useState<string>('');
@@ -26,6 +27,8 @@ function Options() {
 
   async function load() {
     const cfg = await sendMessage({ type: 'GET_CONFIG' });
+    setLanguage(cfg.ui.language ?? 'auto');
+    localizeDocument('optionsDocumentTitle', getBrandName(cfg));
     const l = await sendMessage({ type: 'GET_DEBUG_LOGS' });
     setConfig(cfg);
     setLogs(l);
@@ -39,8 +42,8 @@ function Options() {
         type: 'SET_CONFIG',
         payload: { config },
       });
-      setStatus(t('configSaved'));
       await load();
+      setStatus(t('configSaved'));
     } catch (err) {
       setStatus(t('saveFailed', (err as Error).message));
     }
@@ -48,6 +51,21 @@ function Options() {
 
   function updateServer(partial: Partial<Config['server']>) {
     setConfig((prev) => (prev ? { ...prev, server: { ...prev.server, ...partial } } : prev));
+  }
+
+  function updateUi(partial: Partial<Config['ui']>) {
+    setConfig((prev) => (prev ? { ...prev, ui: { ...prev.ui, ...partial } } : prev));
+  }
+
+  function updateStorage(partial: Partial<NonNullable<Config['storage']>>) {
+    setConfig((prev) =>
+      prev
+        ? {
+            ...prev,
+            storage: { ...(prev.storage ?? DEFAULT_CONFIG.storage!), ...partial },
+          }
+        : prev
+    );
   }
 
   function updateDebug(partial: Partial<Config['debug']>) {
@@ -90,10 +108,10 @@ function Options() {
         type: 'SET_CONFIG',
         payload: { config: merged },
       });
-      setStatus(t('importSaved'));
       setImportText('');
       setShowImport(false);
       await load();
+      setStatus(t('importSaved'));
     } catch (err) {
       setStatus(t('importFailed', (err as Error).message));
     }
@@ -159,7 +177,7 @@ function Options() {
   return (
     <div className="options">
       <header className="options-header">
-        <h1 className="options-title">{t('optionsTitle')}</h1>
+        <h1 className="options-title">{t('optionsTitle', getBrandName(config))}</h1>
         <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
           <button className="options-btn secondary" onClick={toggleDebugEnabled}>
             {t(config.debug.enabled ? 'disableDebug' : 'enableDebug')}
@@ -259,6 +277,50 @@ function Options() {
         </div>
       </section>
 
+      <section className="options-section" aria-labelledby="ui-settings-title">
+        <h2 className="options-section-title" id="ui-settings-title">
+          {t('uiSettings')}
+        </h2>
+        <div className="options-field">
+          <label className="options-label" htmlFor="brand-name">
+            {t('brandName')}
+          </label>
+          <input
+            id="brand-name"
+            name="brand_name"
+            className="options-input"
+            type="text"
+            maxLength={40}
+            value={config.ui.brand_name ?? ''}
+            onChange={(event) => updateUi({ brand_name: event.target.value })}
+            placeholder="Scheer"
+            aria-describedby="brand-name-hint"
+          />
+          <p className="options-hint" id="brand-name-hint">
+            {t('brandNameHint')}
+          </p>
+        </div>
+        <fieldset className="options-field options-language">
+          <legend className="options-label">{t('language')}</legend>
+          {UI_LANGUAGES.map((language) => (
+            <label className="options-switch" key={language}>
+              <input
+                type="radio"
+                name="language"
+                value={language}
+                checked={(config.ui.language ?? 'auto') === language}
+                onChange={() => updateUi({ language })}
+              />
+              <span>
+                {language === 'auto'
+                  ? t('languageAuto')
+                  : ({ 'zh-CN': '中文（简体）', en: 'English', es: 'Español' } as const)[language]}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </section>
+
       {config.debug.enabled && (
         <section className="options-section">
           <h2 className="options-section-title">{t('debugLogs')}</h2>
@@ -332,6 +394,50 @@ function Options() {
         </section>
       )}
 
+      <section className="options-section" aria-labelledby="history-settings-title">
+        <h2 className="options-section-title" id="history-settings-title">
+          {t('historySettings')}
+        </h2>
+        <div className="options-field">
+          <label className="options-label" htmlFor="history-keep-days">
+            {t('historyKeepDays')}
+          </label>
+          <input
+            id="history-keep-days"
+            name="keep_history_days"
+            className="options-input"
+            type="number"
+            min={0}
+            max={3650}
+            value={config.storage?.keep_history_days ?? 30}
+            onChange={(event) => updateStorage({ keep_history_days: Number(event.target.value) })}
+            aria-describedby="history-keep-days-hint"
+          />
+          <p className="options-hint" id="history-keep-days-hint">
+            {t('historyKeepDaysHint')}
+          </p>
+        </div>
+        <div className="options-field">
+          <label className="options-label" htmlFor="history-max-items">
+            {t('historyMaxItems')}
+          </label>
+          <input
+            id="history-max-items"
+            name="max_history_items"
+            className="options-input"
+            type="number"
+            min={0}
+            max={10000}
+            value={config.storage?.max_history_items ?? 0}
+            onChange={(event) => updateStorage({ max_history_items: Number(event.target.value) })}
+            aria-describedby="history-max-items-hint"
+          />
+          <p className="options-hint" id="history-max-items-hint">
+            {t('historyMaxItemsHint')}
+          </p>
+        </div>
+      </section>
+
       <section className="options-section">
         <h2 className="options-section-title">{t('actions')}</h2>
         {!showImport ? (
@@ -374,11 +480,15 @@ function Options() {
             {t('save')}
           </button>
         </div>
-        {status && <p className="options-status">{status}</p>}
+        {status && (
+          <p className="options-status" role="status">
+            {status}
+          </p>
+        )}
       </section>
     </div>
   );
 }
 
-const root = createRoot(document.getElementById('root')!);
-root.render(<Options />);
+const container = document.getElementById('root');
+if (container) createRoot(container).render(<Options />);

@@ -3,11 +3,13 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Popup } from '../entrypoints/popup/popup';
+import { localizeDocument, setLanguage } from '@/shared/i18n';
 import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 
 vi.mock('@/shared/i18n', () => ({
   t: (key: string, value?: unknown) => (value === undefined ? key : `${key}:${String(value)}`),
-  localizeDocument: () => {},
+  localizeDocument: vi.fn(),
+  setLanguage: vi.fn(),
 }));
 
 let updated: (tabId: number, changes: chrome.tabs.TabChangeInfo) => void;
@@ -263,6 +265,40 @@ it('does not apply a configuration read that arrives after a newer one', async (
   });
   expect(container.querySelector('.popup-badge')?.className).toContain('ready');
   expect(container.querySelector('.popup-badge')?.textContent).toBe('configured');
+});
+
+it('applies saved brand and language preferences', async () => {
+  await act(async () => {
+    cfg.ui = { ...cfg.ui, brand_name: 'Acme', language: 'en' };
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+
+  expect(container.querySelector('.popup-title')?.textContent).toBe('Acme');
+  expect(setLanguage).toHaveBeenCalledWith('en');
+  expect(localizeDocument).toHaveBeenCalledWith('popupDocumentTitle', 'Acme');
+});
+
+it('shows custom platform labels without changing the canonical platform status', async () => {
+  const status = page('current');
+  const originalSend = send.getMockImplementation()!;
+  send.mockImplementation(async (message) =>
+    message.type === 'GET_PAGE_STATUS' ? status : originalSend(message)
+  );
+
+  await act(async () => {
+    cfg.ui.platform_labels = { shopify: '品牌商城' };
+    cfg.platforms = Object.fromEntries(PLATFORM_KEYS.map((key) => [key, false])) as NonNullable<
+      typeof cfg.platforms
+    >;
+    changed({ config: { newValue: cfg } }, 'local');
+  });
+
+  const platformRow = Array.from(container.querySelectorAll('.popup-row')).find(
+    (row) => row.querySelector('.popup-label')?.textContent === 'platform'
+  )!;
+  expect(platformRow.querySelector('.popup-value')?.textContent).toBe('品牌商城');
+  expect(container.textContent).toContain('platformDisabled:品牌商城');
+  expect(status.platform).toBe('shopify');
 });
 
 it('updates the displayed status and button when the platform is disabled and enabled', async () => {

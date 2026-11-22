@@ -16,12 +16,11 @@ import {
   getConfigRevision,
 } from '../src/shared/storage';
 import { createLogger, setLogWriter, sanitizePayload } from '../src/shared/logger';
-import { onMessage, sendTabMessage } from '../src/shared/messaging';
-import type { MessageRequest, MessageType, MessageResponses } from '../src/shared/messaging';
+import { onMessage } from '../src/shared/messaging';
 import { mergeImportedConfig, validateConfig } from '../src/shared/config';
-import { getPageStatus } from '../src/shared/platform';
-import type { PageStatus } from '../src/shared/platform';
 import { submitCreateProduct, testBackendConnection } from '../src/shared/api';
+import { getActivePageStatus, sendToContentScript } from '../src/background/page-status';
+import type { ActivePageStatus } from '../src/background/page-status';
 import { extractTokenExpiresAt } from '../src/shared/token-status';
 import { t } from '../src/shared/i18n';
 import {
@@ -244,7 +243,7 @@ export default defineBackground(() => {
         return exportDebugLogs(logs);
       },
       CREATE_PRODUCT: async () => {
-        let active: Awaited<ReturnType<typeof getActivePageStatus>> = null;
+        let active: ActivePageStatus | null = null;
         try {
           active = await getActivePageStatus();
           if (!active) {
@@ -385,110 +384,6 @@ export default defineBackground(() => {
       }
     }
   );
-
-  async function sendToContentScript<K extends MessageType>(
-    tabId: number,
-    message: MessageRequest<K>
-  ): Promise<MessageResponses[K]> {
-    const CONTENT_SCRIPT_PATH = 'content-scripts/content.js';
-    const POLL_INTERVAL_MS = 100;
-    const MAX_WAIT_MS = 2000;
-
-    async function trySend(): Promise<MessageResponses[K]> {
-      return sendTabMessage(tabId, message);
-    }
-
-    async function waitForContentScript(): Promise<void> {
-      const start = Date.now();
-      while (Date.now() - start < MAX_WAIT_MS) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-        try {
-          await chrome.tabs.sendMessage(tabId, { type: 'PING' });
-          return;
-        } catch (pollErr) {
-          const msg = pollErr instanceof Error ? pollErr.message : String(pollErr);
-          if (!msg.includes('Receiving end does not exist')) return;
-        }
-      }
-    }
-
-    try {
-      return await trySend();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      if (!errorMessage.includes('Receiving end does not exist')) {
-        throw new Error(errorMessage, { cause: err });
-      }
-
-      log.warn('内容脚本未响应，尝试重新注入', { tabId, error: errorMessage });
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId },
-          files: [CONTENT_SCRIPT_PATH],
-        });
-      } catch (injectErr) {
-        const injectError = injectErr instanceof Error ? injectErr.message : String(injectErr);
-        throw new Error(`内容脚本重新注入失败：${injectError}`, { cause: injectErr });
-      }
-
-      await waitForContentScript();
-
-      try {
-        return await trySend();
-      } catch (retryErr) {
-        const retryError = retryErr instanceof Error ? retryErr.message : String(retryErr);
-        throw new Error(`内容脚本重新注入后仍无法通信：${retryError}`, { cause: retryErr });
-      }
-    }
-  }
-
-  async function getTabHtml(tabId: number): Promise<string | null> {
-    try {
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => document.documentElement?.outerHTML ?? '',
-      });
-      const html = result?.result;
-      return typeof html === 'string' && html.length > 0 ? html : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async function getActivePageStatus(): Promise<{
-    tab: chrome.tabs.Tab;
-    status: PageStatus;
-    source: 'content' | 'scripting' | 'url';
-  } | null> {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) return null;
-    const url = tab.url ?? '';
-
-    // 1. 优先让内容脚本做 DOM 指纹探测
-    if (tab.id) {
-      try {
-        const status = await sendToContentScript(tab.id, {
-          type: 'GET_PAGE_STATUS',
-        });
-        return { tab, status, source: 'content' };
-      } catch {
-        // 内容脚本未注入或出错时继续 fallback
-      }
-    }
-
-    // 2. Fallback：通过 scripting.executeScript 直接读取页面 HTML 做探测
-    if (tab.id) {
-      const html = await getTabHtml(tab.id);
-      if (html) {
-        const status = await getPageStatus(url, html);
-        return { tab, status, source: 'scripting' };
-      }
-    }
-
-    // 3. 最后只能按 URL 规则兜底
-    const status = await getPageStatus(url);
-    return { tab, status, source: 'url' };
-  }
 
   /**
    * 从当前用户信息接口响应中解析 token_expires_at 并缓存。

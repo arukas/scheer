@@ -18,6 +18,7 @@ const request = (platform: string) =>
 beforeEach(async () => {
   delete (window as unknown as Record<string, unknown>).__SCHEER_CONTENT_INITIALIZED__;
   document.head.innerHTML = '';
+  window.history.replaceState(null, '', '/');
   config.mockResolvedValue(structuredClone(DEFAULT_CONFIG));
   vi.stubGlobal('chrome', {
     runtime: {
@@ -30,6 +31,24 @@ beforeEach(async () => {
   });
   vi.stubGlobal('fetch', vi.fn());
   await content.main({} as NonNullable<Parameters<typeof content.main>[0]>);
+});
+
+it('does not serialize the DOM for pages outside product scope', async () => {
+  const readOuterHtml = vi.fn(() => '<html><body>ignored</body></html>');
+  Object.defineProperty(document.documentElement, 'outerHTML', {
+    configurable: true,
+    get: readOuterHtml,
+  });
+
+  try {
+    const response = await new Promise((resolve) =>
+      listener({ type: 'GET_PAGE_STATUS' }, { id: 'test' }, resolve)
+    );
+    expect(response).toMatchObject({ canExtract: false, platform: null });
+    expect(readOuterHtml).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document.documentElement, 'outerHTML');
+  }
 });
 
 it.each(PLATFORM_KEYS)(

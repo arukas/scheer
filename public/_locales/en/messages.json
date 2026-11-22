@@ -3,8 +3,8 @@
   "extensionDescription": {
     "message": "Collect visible product information and send it to your configured backend service."
   },
-  "popupDocumentTitle": { "message": "Scheer" },
-  "optionsDocumentTitle": { "message": "Scheer Settings" },
+  "popupDocumentTitle": { "message": "$1" },
+  "optionsDocumentTitle": { "message": "$1 Settings" },
   "configured": { "message": "Configured" },
   "notConfigured": { "message": "Not configured" },
   "openSettings": { "message": "Open settings" },
@@ -50,7 +50,7 @@
   },
   "activeTabFailed": { "message": "Could not access the current tab" },
   "detectionFailed": { "message": "Detection failed: $1" },
-  "optionsTitle": { "message": "Scheer Settings" },
+  "optionsTitle": { "message": "$1 Settings" },
   "serverSecretRequired": { "message": "Backend secret is required" },
   "serverEndpointRequired": {
     "message": "Enter at least a backend URL or a create-product endpoint"
@@ -119,6 +119,20 @@
   "clearLogs": { "message": "Clear logs" },
   "exportLogs": { "message": "Export logs" },
   "localLogCount": { "message": "Local logs: $1 entries" },
+  "uiSettings": { "message": "Display" },
+  "brandName": { "message": "Product name" },
+  "brandNameHint": {
+    "message": "Only affects extension pages, not the store or manifest name. Leave empty for Scheer."
+  },
+  "language": { "message": "Language" },
+  "languageAuto": { "message": "Follow browser" },
+  "historySettings": { "message": "History and privacy" },
+  "historyKeepDays": { "message": "History retention days" },
+  "historyKeepDaysHint": { "message": "0 disables age-based cleanup." },
+  "historyMaxItems": { "message": "Maximum history items" },
+  "historyMaxItemsHint": {
+    "message": "0 means unlimited; older entries are removed first when the limit is exceeded."
+  },
   "actions": { "message": "Actions" },
   "importConfig": { "message": "Import configuration" },
   "pasteConfig": { "message": "Paste configuration" },
@@ -132,7 +146,7 @@
   "cancel": { "message": "Cancel" },
   "testConfig": { "message": "Test configuration" },
   "save": { "message": "Save" },
-  "importDocumentTitle": { "message": "Import Scheer Settings" },
+  "importDocumentTitle": { "message": "Import $1 Settings" },
   "importRequestTitle": { "message": "Configuration import request" },
   "importRequestHint": {
     "message": "A website is requesting to change this extension's settings. Review the origin and the changes before confirming."

@@ -14,7 +14,8 @@ import {
 } from '../../src/shared/integration';
 import type { ImportPreview } from '../../src/shared/integration';
 import { getServerTargets } from '../../src/shared/config';
-import { localizeDocument, t } from '../../src/shared/i18n';
+import { getBrandName } from '../../src/shared/ui';
+import { localizeDocument, setLanguage, t } from '../../src/shared/i18n';
 import './style.css';
 
 localizeDocument('importDocumentTitle');
@@ -55,6 +56,8 @@ function ImportPage() {
       setState('expired');
       return;
     }
+    setLanguage(latest.current.ui.language ?? 'auto');
+    localizeDocument('importDocumentTitle', getBrandName(latest.current));
     setPreview(latest);
     setState('ready');
   }

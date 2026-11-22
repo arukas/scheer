@@ -395,6 +395,16 @@ v1 不定义。评论等待 v2。
     "review_strategy": "visible", // v2 占位
     "review_max_pages": 5, // v2 占位
   },
+  "ui": {
+    // Popup/Options/导入确认页语言；auto 跟随浏览器
+    "language": "auto",
+    // 扩展页面产品名；空字符串恢复 Scheer，不改变 Manifest/商店名称
+    "brand_name": "",
+    // 显示名部分合并；空字符串恢复默认，不改变提交给后端的平台代码
+    "platform_labels": {
+      "shopify": "品牌商城",
+    },
+  },
   "platforms": {
     // 平台开关，导入须完整提供全部 12 个平台；显式 false 拒绝采集/创建
     "shopify": true,
@@ -411,10 +421,17 @@ v1 不定义。评论等待 v2。
     "myshopage": true,
   },
   "storage": {
-    "keep_history_days": 30, // 0 表示不限留存
+    "keep_history_days": 30, // 0 表示不按天数清理
+    "max_history_items": 0, // 0 表示不按条数清理；正数只保留最新 N 条
   },
 }
 ```
+
+`ui.platform_labels` 使用现有平台 key，仅覆盖 Popup 和平台禁用提示中的显示名称。导入时按 key 部分合并，单个名称 trim 后最长 40 字符，空字符串恢复默认；未提供的平台保持原值。采集分发、历史记录和 `CreateProductPayload.platform` 始终使用标准平台代码。
+
+`ui.language` 控制 Popup、Options 和导入确认页，`auto` 跟随浏览器；后台和内容脚本独立生成的消息仍跟随浏览器语言。`ui.brand_name` 只改变扩展页面标题与产品名，空字符串恢复 `Scheer`，不改变 Manifest 或商店名称。
+
+`storage.max_history_items` 默认 `0`，保持既有行为；正数在过期清理后只保留最新 N 条。恢复 `0` 不会找回已清理记录。
 
 `retry`、`ui.notify_*`、`crawl.confirm_before_submit` 与 storage 的商品/评论去重键已退役，旧配置中的这些字段兼容忽略；当前不提供自动重试、通知开关、提交前确认或去重。读取与保存保留其余有效配置以及原有日志/历史。评论相关占位不表示已实现采集。
 
@@ -704,10 +721,15 @@ scheer/
 │   ├── options/
 │   ├── bridge/              # 网页配置提议
 │   └── import/              # 扩展确认窗口
+├── src/background/
+│   └── page-status.ts     # 当前页状态、内容脚本重注入与受限 HTML 回退
 ├── src/shared/
 │   ├── extractors/          # 12 个独立采集器与 helpers.ts
 │   ├── extract.ts           # 分发与平台开关检查
 │   ├── platform.ts          # URL/HTML 检测，无主动 API 探测
+│   ├── platform-labels.ts   # 平台默认名与自定义显示名
+│   ├── ui.ts                # 扩展页面品牌名
+│   ├── i18n.ts              # 浏览器/显式语言与品牌标题
 │   ├── schema.ts
 │   ├── config.ts
 │   ├── integration.ts

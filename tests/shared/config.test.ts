@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ConfigError,
   sanitizeImportedConfig,
   validateConfig,
   validateServerReady,
@@ -21,7 +22,128 @@ const invalid = [
   { server: { secret_header: 'Bad Header' } },
 ];
 
+function encodeBase64(bytes: Uint8Array): string {
+  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+}
+
+function encodeBase64Json(value: unknown): string {
+  return encodeBase64(new TextEncoder().encode(JSON.stringify(value)));
+}
+
 describe('shared configuration validation', () => {
+  it('accepts equivalent object, JSON text, and Unicode Base64 imports', () => {
+    const input = { server: { secret: '密钥-🔐' }, debug: { persist: true } };
+    const expected = sanitizeImportedConfig(input);
+
+    expect(parseImportedConfigText(JSON.stringify(input))).toEqual(expected);
+    expect(parseImportedConfigText(encodeBase64Json(input))).toEqual(expected);
+    expect(sanitizeImportedConfig(encodeBase64Json(input))).toEqual(expected);
+  });
+
+  it('normalizes malformed text and rejects oversized imports', () => {
+    expect(() => parseImportedConfigText('not-json-or-base64')).toThrow(ConfigError);
+    expect(() => parseImportedConfigText('A'.repeat(65_537))).toThrow('65536');
+  });
+
+  it('rejects Base64 JSON containing invalid UTF-8', () => {
+    const bytes = new TextEncoder().encode('{"server":{"secret":"x"}}');
+    bytes[bytes.indexOf(120)] = 0xff;
+
+    expect(() => parseImportedConfigText(encodeBase64(bytes))).toThrow(ConfigError);
+  });
+
+  it('merges partial platform labels and preserves empty-label resets', () => {
+    const current = mergeWithDefaultConfig({
+      ...DEFAULT_CONFIG,
+      ui: { platform_labels: { shopify: '旧商城', amazon: '亚马逊' } },
+    });
+    const imported = sanitizeImportedConfig({
+      ui: {
+        platform_labels: {
+          shopify: '  品牌商城  ',
+          newshop: '',
+          madeup: 'ignored',
+        },
+      },
+    });
+
+    expect(imported.ui?.platform_labels).toEqual({ shopify: '品牌商城', newshop: '' });
+    expect(mergeImportedConfig(current, imported).ui.platform_labels).toEqual({
+      shopify: '品牌商城',
+      amazon: '亚马逊',
+      newshop: '',
+    });
+  });
+
+  it('adds default UI preferences to old stored configs', () => {
+    const legacy: Partial<Config> = structuredClone(DEFAULT_CONFIG);
+    delete legacy.ui;
+
+    expect(mergeWithDefaultConfig(legacy as Config).ui).toEqual({
+      platform_labels: {},
+      language: 'auto',
+      brand_name: '',
+    });
+  });
+
+  it('adds the unlimited history-count default to old stored configs', () => {
+    const legacy = {
+      ...DEFAULT_CONFIG,
+      storage: { keep_history_days: 30 },
+    } as Config;
+
+    expect(mergeWithDefaultConfig(legacy).storage).toEqual({
+      keep_history_days: 30,
+      max_history_items: 0,
+    });
+  });
+
+  it('validates the optional history-count limit', () => {
+    expect(sanitizeImportedConfig({ storage: { max_history_items: 250 } }).storage).toEqual({
+      max_history_items: 250,
+    });
+    for (const max_history_items of [-1, 1.5, 10_001, '250']) {
+      expect(() => sanitizeImportedConfig({ storage: { max_history_items } })).toThrow();
+    }
+  });
+
+  it('merges language and brand preferences and supports their resets', () => {
+    const imported = sanitizeImportedConfig({
+      ui: { language: 'en', brand_name: '  我的工具  ' },
+    });
+    const current = {
+      ...DEFAULT_CONFIG,
+      ui: { ...DEFAULT_CONFIG.ui, language: 'es' as const, brand_name: '旧工具' },
+    };
+
+    expect(imported.ui).toMatchObject({ language: 'en', brand_name: '我的工具' });
+    const reset = sanitizeImportedConfig({ ui: { language: 'auto', brand_name: '' } });
+    expect(mergeImportedConfig(current, imported).ui).toMatchObject({
+      language: 'en',
+      brand_name: '我的工具',
+    });
+    expect(mergeImportedConfig(current, reset).ui).toMatchObject({
+      language: 'auto',
+      brand_name: '',
+    });
+  });
+
+  it('rejects unsupported languages and invalid brand names', () => {
+    expect(() => sanitizeImportedConfig({ ui: { language: 'fr' } })).toThrow();
+    expect(() => sanitizeImportedConfig({ ui: { language: 'auto' } })).not.toThrow();
+    expect(() => sanitizeImportedConfig({ ui: { brand_name: 42 } })).toThrow();
+    expect(() => sanitizeImportedConfig({ ui: { brand_name: 'x'.repeat(41) } })).toThrow();
+  });
+
+  it('validates platform label values and section shape', () => {
+    expect(() => sanitizeImportedConfig({ ui: [] })).toThrow();
+    expect(() => sanitizeImportedConfig({ ui: { platform_labels: 'x' } })).toThrow();
+    expect(() => sanitizeImportedConfig({ ui: { platform_labels: { shopify: 42 } } })).toThrow();
+    expect(() =>
+      sanitizeImportedConfig({ ui: { platform_labels: { shopify: 'x'.repeat(41) } } })
+    ).toThrow();
+  });
+
   it('preserves legacy partial platform switches on read and enables missing platforms', () => {
     const current = mergeWithDefaultConfig({
       ...DEFAULT_CONFIG,
@@ -58,7 +180,8 @@ describe('shared configuration validation', () => {
     for (const cfg of [validated, read]) {
       expect(cfg).toMatchObject(supported);
       expect(cfg).not.toHaveProperty('retry');
-      expect(cfg).not.toHaveProperty('ui');
+      expect(cfg).not.toHaveProperty('ui.notify_success');
+      expect(cfg).not.toHaveProperty('ui.notify_failure');
       expect(cfg.crawl).not.toHaveProperty('confirm_before_submit');
       expect(cfg.storage).not.toHaveProperty('product_dedup_key');
       expect(cfg.storage).not.toHaveProperty('review_dedup_key');

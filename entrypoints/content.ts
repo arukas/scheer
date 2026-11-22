@@ -1,8 +1,15 @@
 import { defineContentScript } from 'wxt/sandbox';
 import { createLogger } from '../src/shared/logger';
-import { getPageStatus } from '../src/shared/platform';
+import { getPageStatus, isAllowedProductUrl } from '../src/shared/platform';
+import type { PageStatus } from '../src/shared/platform';
 import { onMessage } from '../src/shared/messaging';
 import { extractProduct } from '../src/shared/extract';
+
+function getCurrentPageStatus(): Promise<PageStatus> {
+  const url = location.href;
+  const html = isAllowedProductUrl(url) ? document.documentElement.outerHTML : undefined;
+  return getPageStatus(url, html);
+}
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -21,7 +28,7 @@ export default defineContentScript({
     onMessage({
       PING: () => ({ ok: true }),
       GET_PAGE_STATUS: async () => {
-        const current = await getPageStatus(location.href, document.documentElement.outerHTML);
+        const current = await getCurrentPageStatus();
         log.debug('响应 GET_PAGE_STATUS', current);
         return current;
       },
@@ -45,7 +52,7 @@ export default defineContentScript({
     });
 
     try {
-      const status = await getPageStatus(location.href, document.documentElement.outerHTML);
+      const status = await getCurrentPageStatus();
       log.debug('Content script 注入', { url: location.href });
       log.info('页面状态', status);
     } catch (err) {

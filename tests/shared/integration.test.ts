@@ -358,6 +358,20 @@ describe('integration', () => {
       expect(rows.find((r) => r.path === 'server.base')?.sensitive).toBe(false);
     });
 
+    it('includes custom platform labels in import preview rows', () => {
+      const imported = sanitizeImportedConfig({
+        ui: { platform_labels: { shopify: '品牌商城' } },
+      });
+
+      expect(flattenImportedConfig(imported)).toEqual([
+        {
+          path: 'ui.platform_labels',
+          value: { shopify: '品牌商城' },
+          sensitive: false,
+        },
+      ]);
+    });
+
     it('reads values by dotted path', () => {
       expect(getConfigValueByPath(DEFAULT_CONFIG, 'server.timeout_ms')).toBe(30000);
       expect(getConfigValueByPath(DEFAULT_CONFIG, 'debug.level')).toBe('info');

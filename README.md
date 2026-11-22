@@ -292,6 +292,7 @@ scheer/
 │   ├── bridge/           # 外部网页提出配置导入请求
 │   └── import/           # 扩展确认页，后台保存与校验 pending
 ├── src/
+│   ├── background/        # 当前页面状态、内容脚本通信与重注入
 │   └── shared/           # 类型定义、storage、logger、messaging、platform、api
 ├── scripts/              # 环境加载、构建与显式发布
 ├── tests/                # Vitest 测试

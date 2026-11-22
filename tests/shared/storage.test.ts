@@ -335,6 +335,29 @@ describe('storage', () => {
     expect((await getDebugLogs()).entries.map((entry) => entry.message)).toEqual(['second']);
   });
 
+  it('keeps only the newest history items when a count limit is configured', async () => {
+    const history = (id: string) => ({
+      id,
+      source_url: 'https://shop.example.test/test',
+      platform: 'shopify' as const,
+      status: 'success' as const,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    await setConfig({ storage: { keep_history_days: 0, max_history_items: 2 } });
+
+    await appendHistory(history('first'));
+    await appendHistory(history('second'));
+    await appendHistory(history('third'));
+    expect((await getHistory()).map((item) => item.id)).toEqual(['third', 'second']);
+
+    mockValues['local:history'] = [];
+    await setConfig({ storage: { keep_history_days: 0, max_history_items: 0 } });
+    await appendHistory(history('new-first'));
+    await appendHistory(history('new-second'));
+    expect((await getHistory()).map((item) => item.id)).toEqual(['new-second', 'new-first']);
+  });
+
   it('preserves history retention and zero-day unlimited retention', async () => {
     const old = {
       id: 'old',

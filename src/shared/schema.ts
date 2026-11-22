@@ -170,14 +170,27 @@ export interface DebugConfig {
   level: DebugLogLevel;
 }
 
+export const UI_LANGUAGES = ['auto', 'zh-CN', 'en', 'es'] as const;
+export type UiLanguage = (typeof UI_LANGUAGES)[number];
+
+/** 界面显示偏好 */
+export interface UiConfig {
+  /** 仅覆盖用户可见名称；内部平台代码保持不变。 */
+  platform_labels?: Partial<Record<PlatformKey, string>>;
+  language?: UiLanguage;
+  /** 空字符串表示使用默认品牌 Scheer。 */
+  brand_name?: string;
+}
+
 /** 用户配置，整体存 chrome.storage.local 的 config 键 */
 export interface Config {
   server: ServerConfig;
   crawl: CrawlConfig;
+  ui: UiConfig;
   debug: DebugConfig;
   /** 显式 false 禁用；无映射的旧配置全部可用。 */
   platforms?: Record<PlatformKey, boolean>;
-  storage?: { keep_history_days: number };
+  storage?: { keep_history_days: number; max_history_items: number };
 }
 
 /**
@@ -188,6 +201,7 @@ export interface Config {
 export interface ImportedConfig {
   server?: Partial<ServerConfig>;
   crawl?: Partial<CrawlConfig>;
+  ui?: Partial<UiConfig>;
   debug?: Partial<DebugConfig>;
   platforms?: Record<PlatformKey, boolean>;
   storage?: Partial<NonNullable<Config['storage']>>;
@@ -206,6 +220,11 @@ export const DEFAULT_CONFIG: Config = {
     product_mode: 'manual',
     extract_reviews: false,
   },
+  ui: {
+    platform_labels: {},
+    language: 'auto',
+    brand_name: '',
+  },
   debug: {
     enabled: false,
     persist: false,
@@ -214,6 +233,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   storage: {
     keep_history_days: 30,
+    max_history_items: 0,
   },
 };
 

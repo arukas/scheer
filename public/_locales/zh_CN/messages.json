@@ -3,8 +3,8 @@
   "extensionDescription": {
     "message": "在商品页整理可见商品信息，并发送到你配置的后端服务。"
   },
-  "popupDocumentTitle": { "message": "Scheer" },
-  "optionsDocumentTitle": { "message": "Scheer 配置" },
+  "popupDocumentTitle": { "message": "$1" },
+  "optionsDocumentTitle": { "message": "$1 配置" },
   "configured": { "message": "已配置" },
   "notConfigured": { "message": "未配置" },
   "openSettings": { "message": "打开配置" },
@@ -46,7 +46,7 @@
   "pageOutOfScope": { "message": "当前页面不在支持的采集范围（需 https 商品页）" },
   "activeTabFailed": { "message": "获取当前标签页失败" },
   "detectionFailed": { "message": "探测失败：$1" },
-  "optionsTitle": { "message": "Scheer 配置" },
+  "optionsTitle": { "message": "$1 配置" },
   "serverSecretRequired": { "message": "后端密钥不能为空" },
   "serverEndpointRequired": {
     "message": "后端域名与创建商品接口地址至少填写一项"
@@ -107,6 +107,18 @@
   "clearLogs": { "message": "清除日志" },
   "exportLogs": { "message": "导出日志" },
   "localLogCount": { "message": "当前本地日志：$1 条" },
+  "uiSettings": { "message": "界面显示" },
+  "brandName": { "message": "产品名称" },
+  "brandNameHint": {
+    "message": "仅影响扩展页面展示，不改变商店或 Manifest 名称。留空使用 Scheer。"
+  },
+  "language": { "message": "界面语言" },
+  "languageAuto": { "message": "跟随浏览器" },
+  "historySettings": { "message": "历史与隐私" },
+  "historyKeepDays": { "message": "历史保留天数" },
+  "historyKeepDaysHint": { "message": "0 表示不按天数清理。" },
+  "historyMaxItems": { "message": "历史最大条数" },
+  "historyMaxItemsHint": { "message": "0 表示不限制；超出后优先删除最旧记录。" },
   "actions": { "message": "操作" },
   "importConfig": { "message": "导入配置" },
   "pasteConfig": { "message": "粘贴配置" },
@@ -120,7 +132,7 @@
   "cancel": { "message": "取消" },
   "testConfig": { "message": "测试配置" },
   "save": { "message": "保存" },
-  "importDocumentTitle": { "message": "导入 Scheer 配置" },
+  "importDocumentTitle": { "message": "导入 $1 配置" },
   "importRequestTitle": { "message": "导入配置请求" },
   "importRequestHint": {
     "message": "有网站请求修改此扩展的配置。请核对来源与变更内容后再确认。"

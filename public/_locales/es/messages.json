@@ -3,8 +3,8 @@
   "extensionDescription": {
     "message": "Recopila información visible del producto y envíala al servicio backend configurado."
   },
-  "popupDocumentTitle": { "message": "Scheer" },
-  "optionsDocumentTitle": { "message": "Configuración de Scheer" },
+  "popupDocumentTitle": { "message": "$1" },
+  "optionsDocumentTitle": { "message": "Configuración de $1" },
   "configured": { "message": "Configurado" },
   "notConfigured": { "message": "Sin configurar" },
   "openSettings": { "message": "Abrir configuración" },
@@ -50,7 +50,7 @@
   },
   "activeTabFailed": { "message": "No se pudo acceder a la pestaña actual" },
   "detectionFailed": { "message": "Error de detección: $1" },
-  "optionsTitle": { "message": "Configuración de Scheer" },
+  "optionsTitle": { "message": "Configuración de $1" },
   "serverSecretRequired": { "message": "El secreto del backend es obligatorio" },
   "serverEndpointRequired": {
     "message": "Introduce al menos una URL de backend o un endpoint para crear productos"
@@ -119,6 +119,20 @@
   "clearLogs": { "message": "Borrar registros" },
   "exportLogs": { "message": "Exportar registros" },
   "localLogCount": { "message": "Registros locales: $1" },
+  "uiSettings": { "message": "Visualización" },
+  "brandName": { "message": "Nombre del producto" },
+  "brandNameHint": {
+    "message": "Solo afecta a las páginas de la extensión, no al nombre de la tienda ni del manifiesto. Déjalo vacío para usar Scheer."
+  },
+  "language": { "message": "Idioma" },
+  "languageAuto": { "message": "Seguir navegador" },
+  "historySettings": { "message": "Historial y privacidad" },
+  "historyKeepDays": { "message": "Días de conservación" },
+  "historyKeepDaysHint": { "message": "0 desactiva la limpieza por antigüedad." },
+  "historyMaxItems": { "message": "Máximo de elementos del historial" },
+  "historyMaxItemsHint": {
+    "message": "0 significa ilimitado; al superar el límite se eliminan primero los elementos más antiguos."
+  },
   "actions": { "message": "Acciones" },
   "importConfig": { "message": "Importar configuración" },
   "pasteConfig": { "message": "Pegar configuración" },
@@ -132,7 +146,7 @@
   "cancel": { "message": "Cancelar" },
   "testConfig": { "message": "Probar configuración" },
   "save": { "message": "Guardar" },
-  "importDocumentTitle": { "message": "Importar configuración de Scheer" },
+  "importDocumentTitle": { "message": "Importar configuración de $1" },
   "importRequestTitle": { "message": "Solicitud de importación de configuración" },
   "importRequestHint": {
     "message": "Un sitio web solicita modificar la configuración de esta extensión. Revisa el origen y los cambios antes de confirmar."

@@ -184,6 +184,7 @@ export async function appendHistory(item: HistoryItem): Promise<void> {
     // 清理过期记录，避免 storage 无限增长
     const filtered =
       keepDays > 0 ? history.filter((h) => !isHistoryItemExpired(h, keepDays)) : history;
-    await historyItem.setValue(filtered);
+    const maxItems = config.storage?.max_history_items ?? 0;
+    await historyItem.setValue(maxItems > 0 ? filtered.slice(0, maxItems) : filtered);
   });
 }

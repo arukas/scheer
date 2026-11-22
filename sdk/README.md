@@ -46,7 +46,7 @@ async function onConnectClick() {
 
 ## config 可导入字段
 
-`config` 是一个 JSON 对象，对应扩展的 `Config` 结构。**只需给要修改的字段；没给的字段保持用户当前值**。不在白名单内的字段会被静默丢弃。
+`config` 可以是配置对象，也可以是把 UTF-8 配置 JSON 编码后的 Base64 字符串；解码后对应扩展的 `Config` 结构。**只需给要修改的字段；没给的字段保持用户当前值**。不在白名单内的字段会被静默丢弃。Base64 只是传输编码，不是加密，扩展仍会展示确认窗口并掩码敏感字段。
 
 常见接入只需要 `server` 部分；其余字段按需。
 
@@ -75,14 +75,18 @@ async function onConnectClick() {
 
 评论尚不支持；`review_strategy` 和 `review_max_pages` 仅是 v2 占位，不影响 v1 行为。
 
-### debug / storage / platforms（本地偏好，一般不建议外部导入）
+### ui / debug / storage / platforms（显示与本地偏好）
 
 | 字段                              | 约束                                                                                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui.platform_labels`              | object，key 为平台代码；value 为 trim 后 ≤40 字符的字符串；**部分合并**                                                                                                    |
+| `ui.language`                     | `"auto" \| "zh-CN" \| "en" \| "es"`；默认 `auto`                                                                                                                           |
+| `ui.brand_name`                   | trim 后 ≤40 字符；空字符串恢复 `Scheer`                                                                                                                                    |
 | `debug.enabled` / `debug.persist` | boolean                                                                                                                                                                    |
 | `debug.maxEntries`                | int，50–5000                                                                                                                                                               |
 | `debug.level`                     | `"debug" \| "info" \| "warn" \| "error"`                                                                                                                                   |
 | `storage.keep_history_days`       | int，0–3650                                                                                                                                                                |
+| `storage.max_history_items`       | int，0–10000；默认 `0` 不限制条数                                                                                                                                          |
 | `platforms`                       | object，key 限 `shopify/newshop/shopbase/shopline/xshoppy/shoplazza/tiktok/wordpress/shadowshop/amazon/alibaba1688/myshopage`，value boolean；**整体替换**用户现有平台开关 |
 
 完整示例：
@@ -95,11 +99,25 @@ async function onConnectClick() {
     "timeout_ms": 30000
   },
   "crawl": { "product_mode": "manual", "extract_reviews": false },
-  "storage": { "keep_history_days": 30 }
+  "ui": {
+    "language": "auto",
+    "brand_name": "",
+    "platform_labels": {
+      "shopify": "品牌商城",
+      "alibaba1688": "批发货源"
+    }
+  },
+  "storage": { "keep_history_days": 30, "max_history_items": 0 }
 }
 ```
 
 平台映射须完整提供全部 12 个平台；显式 `false` 同时阻止状态展示、采集和后台创建，未提供映射的旧配置全部可用。`keep_history_days=0` 表示不限留存。
+
+`ui.platform_labels` 与平台开关不同，只需提供要改名的平台，并与现有显示名逐项合并。空字符串恢复默认名称；未提供的平台保持原值。它只影响 Popup 的平台名称与禁用提示，不改变采集分发、历史记录或提交后端的 `platform` 代码。
+
+`ui.language` 控制 Popup、Options 和导入确认页的语言，`auto` 跟随浏览器。`ui.brand_name` 只改变扩展页面标题与产品名，空字符串恢复 `Scheer`，不改变 Manifest 或商店名称。后台和内容脚本生成的独立消息仍跟随浏览器语言。
+
+`storage.max_history_items` 默认 `0`，不额外限制条数；设为正整数时，在按天数清理之后只保留最新 N 条。恢复 `0` 不会找回已经清理的记录。
 
 旧配置中的 `retry`、`ui.notify_*`、`crawl.confirm_before_submit`、`storage.product_dedup_key` / `review_dedup_key` 已退役，导入/读取会忽略，不会实现重试、通知开关、提交前确认或去重。旧完整配置的其余有效字段继续导入，已有日志/历史不清空；只含退役字段的提议没有可导入项。
 
