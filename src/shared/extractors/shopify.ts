@@ -4,23 +4,19 @@
  * 通过 `/products/<handle>.json` 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, normalizeSrc } from './helpers';
+import { toStringOrUndefined, normalizeSrc, convertTags, buildVariantOptions } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
   ProductVariant,
-  VariantOption,
 } from '../schema';
 import { extractHandle } from '../platform';
-import { fetchJson } from '../fetch';
+import { fetchProductJson } from '../fetch';
 import { formatPrice, formatCompareAtPrice } from '../price';
 
 type RawObject = Record<string, unknown>;
-
-const API_TIMEOUT_MS = 10000;
 
 async function fetchShopifyProductJson(url: string): Promise<unknown> {
   const { handle } = extractHandle(url);
@@ -29,26 +25,7 @@ async function fetchShopifyProductJson(url: string): Promise<unknown> {
   }
 
   const apiUrl = new URL(`/products/${handle}.json`, url).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  try {
-    return await fetchJson(apiUrl, {
-      signal: controller.signal,
-      credentials: 'same-origin',
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function convertTags(tags: unknown): string[] | undefined {
-  if (Array.isArray(tags)) return tags.map(String);
-  if (typeof tags === 'string') {
-    const trimmed = tags.trim();
-    return trimmed ? trimmed.split(',').map((t) => t.trim()) : [];
-  }
-  return undefined;
+  return fetchProductJson(apiUrl);
 }
 
 function convertOptions(options: RawObject[]): ProductOption[] {
@@ -69,30 +46,6 @@ function convertImages(images: RawObject[]): ProductImage[] {
     alt: toStringOrUndefined(img.alt),
     type: 'image' as const,
   }));
-}
-
-function buildVariantOptions(v: RawObject, productOptions: ProductOption[]): VariantOption[] {
-  const rawKeys = ['option1', 'option2', 'option3'] as const;
-
-  // 优先用 product.options 的 name 作为维度名
-  if (productOptions.length > 0) {
-    return productOptions.map((opt, idx) => {
-      const rawValue = v[rawKeys[idx]] as unknown;
-      return {
-        name: opt.name,
-        value: toStringOrUndefined(rawValue) ?? '',
-      };
-    });
-  }
-
-  // 退化：没有 product.options 时，用 option1/2/3 自身生成 name
-  return rawKeys
-    .map((key, idx) => {
-      const value = toStringOrUndefined(v[key]);
-      if (value == null) return null;
-      return { name: `Option ${idx + 1}`, value };
-    })
-    .filter((item): item is VariantOption => item !== null);
 }
 
 function convertVariants(
@@ -146,9 +99,8 @@ export async function extractShopifyProduct(url: string): Promise<CreateProductP
   const rawProduct = data.product as Record<string, unknown>;
   if (!rawProduct) throw new Error('Shopify API 返回格式异常');
 
-  const platform: PlatformCode = 'shopify';
   return {
-    platform,
+    platform: 'shopify',
     source_url: url,
     source_product_id: rawProduct.id != null ? String(rawProduct.id) : undefined,
     product: convertProduct(rawProduct),

@@ -1,8 +1,10 @@
+import fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import {
   extractHandle,
   detectPlatformByUrl,
   detectPlatformByHtml,
+  createDocumentPlatformReader,
   detectPlatform,
   getPageStatus,
   checkCanExtract,
@@ -339,4 +341,132 @@ describe('getPageStatus', () => {
     expect(status.platform).toBeNull();
     expect(status.canExtract).toBe(false);
   });
+
+  it('preserves the case of the handle for any capitalization of the product segment', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('product', 'products'),
+        fc.nat(127),
+        fc.uuid(),
+        (segment, bits, id) => {
+          const mixed = [...segment]
+            .map((c, i) => (bits & (1 << i) ? c.toUpperCase() : c))
+            .join('');
+          const handle = 'SKU-' + id;
+          const url = 'https://store.example/' + mixed + '/' + handle;
+          expect(isAllowedProductUrl(url)).toBe(true);
+          expect(extractHandle(url).handle).toBe(handle);
+        }
+      )
+    );
+  });
+
+  it('requires a domain label boundary for URL-only recognition', () => {
+    fc.assert(
+      fc.property(fc.nat(), (n) => {
+        expect(detectPlatformByUrl('https://store' + n + 'myshopify.com/products/a')).toBeNull();
+        expect(
+          detectPlatformByUrl('https://shop.tiktok.com.store' + n + '.example/view/product/a')
+        ).toBeNull();
+        expect(isAllowedProductUrl('https://shop.tiktok.com.store' + n + '.example/about')).toBe(
+          false
+        );
+      })
+    );
+  });
+
+  it('R13: only the selected platform switch controls eligibility', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.boolean(), {
+          minLength: PLATFORM_KEYS.length,
+          maxLength: PLATFORM_KEYS.length,
+        }),
+        async (flags) => {
+          const platforms = Object.fromEntries(
+            PLATFORM_KEYS.map((key, i) => [key, flags[i]])
+          ) as Record<(typeof PLATFORM_KEYS)[number], boolean>;
+          vi.mocked(getConfig).mockResolvedValue({ ...DEFAULT_CONFIG, platforms });
+          try {
+            for (const key of PLATFORM_KEYS)
+              expect((await checkCanExtract(key)).canExtract).toBe(platforms[key]);
+          } finally {
+            vi.mocked(getConfig).mockResolvedValue(DEFAULT_CONFIG);
+          }
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
+
+  it('R14: unknown storefronts stay local and inspect their fingerprint only once', async () => {
+    const network = vi.fn();
+    vi.stubGlobal('fetch', network);
+    try {
+      await fc.assert(
+        fc.asyncProperty(fc.uuid(), async (id) => {
+          const html = vi.fn(() => detectPlatformByHtml('<article>' + id + '</article>'));
+          expect(
+            (await getPageStatus('https://store.example/products/' + id, html)).platform
+          ).toBeNull();
+          expect(html).toHaveBeenCalledOnce();
+          expect(network).not.toHaveBeenCalled();
+        })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+it('reuses a fingerprint only while it still agrees with the serialized DOM', async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.tuple(
+          fc.constantFrom('attribute', 'script', 'template', 'replace', 'text', 'same'),
+          fc.boolean()
+        ),
+        { minLength: 2, maxLength: 24 }
+      ),
+      async (changes) => {
+        const doc = document.implementation.createHTMLDocument();
+        const read = createDocumentPlatformReader(doc);
+        for (const [change, yieldToObserver] of changes) {
+          if (change === 'attribute') doc.body.setAttribute('data-image', 'cdn.myshopage.com');
+          if (change === 'text') {
+            if (!doc.body.firstChild || doc.body.firstChild.nodeType !== Node.TEXT_NODE)
+              doc.body.prepend(doc.createTextNode(''));
+            (doc.body.firstChild as Text).data = 'AmazonUI';
+          }
+          if (change === 'replace') doc.head.replaceChildren();
+          if (change === 'script') {
+            const script = doc.createElement('script');
+            script.src = 'https://static.myshopline.com/app.js';
+            doc.head.append(script);
+          }
+          if (change === 'template') {
+            const template = doc.head.querySelector('template') ?? doc.createElement('template');
+            if (!template.parentNode) doc.head.append(template);
+            read();
+            template.innerHTML = template.innerHTML ? '' : '<link href="/wp-content/app.css">';
+          }
+          if (yieldToObserver) await Promise.resolve();
+          expect(read()).toBe(detectPlatformByHtml(doc.documentElement.outerHTML));
+        }
+      }
+    ),
+    { numRuns: 48 }
+  );
+});
+
+it('rechecks a document that gains its first root after status is requested', () => {
+  const doc = document.implementation.createHTMLDocument();
+  const root = doc.documentElement;
+  root.remove();
+  const read = createDocumentPlatformReader(doc);
+  expect(read()).toBeNull();
+  root.innerHTML = '<head><script src="/cdn/shop/theme.js"></script></head>';
+  doc.append(root);
+  expect(read()).toBe('shopify');
 });

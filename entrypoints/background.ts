@@ -250,7 +250,7 @@ export default defineBackground(() => {
             throw new Error('没有活跃标签页');
           }
           const { tab, status: pageStatus } = active;
-          if (!tab.id) {
+          if (tab.id == null) {
             throw new Error('没有活跃标签页');
           }
           if (!pageStatus.canExtract || !pageStatus.platform) {
@@ -270,6 +270,7 @@ export default defineBackground(() => {
           }
 
           const payload = extractResponse.payload;
+          if (payload.source_url !== pageStatus.url) throw new Error(t('sourcePageChanged'));
           const config = await getConfig();
           if (config.platforms?.[pageStatus.platform] === false)
             throw new Error(t('platformDisabled', pageStatus.platform));

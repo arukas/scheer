@@ -6,10 +6,16 @@
  * 中反序列化该对象，最后转换为通用 Product。
  */
 
-import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
+import {
+  toStringOrUndefined,
+  parseJsonSafely,
+  scanBalanced,
+  normalizeSrc,
+  toNumberOrUndefined,
+  gramsFromWeight,
+} from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -23,13 +29,6 @@ import { formatPrice, formatCompareAtPrice } from '../price';
 const log = createLogger('shared/extractors/shadowshop');
 
 type RawObject = Record<string, unknown>;
-
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function joinImageUrl(baseUrl: string | undefined, path: string): string {
   if (!baseUrl) return normalizeSrc(path);
@@ -54,48 +53,8 @@ function extractInitialStateFromScript(text: string): unknown {
   while (cursor < end && /\s|=/.test(text[cursor])) cursor++;
   if (cursor >= end || text[cursor] !== '{') return undefined;
 
-  let depth = 0;
-  let inString = false;
-  let stringChar = '';
-  let escape = false;
-  const start = cursor;
-
-  for (; cursor < end; cursor++) {
-    const ch = text[cursor];
-    if (inString) {
-      if (escape) {
-        escape = false;
-        continue;
-      }
-      if (ch === '\\') {
-        escape = true;
-        continue;
-      }
-      if (ch === stringChar) {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (ch === '"' || ch === "'" || ch === '`') {
-      inString = true;
-      stringChar = ch;
-      continue;
-    }
-
-    if (ch === '{') {
-      depth++;
-    } else if (ch === '}') {
-      depth--;
-      if (depth === 0) {
-        cursor++;
-        break;
-      }
-    }
-  }
-
-  const jsonText = text.slice(start, cursor);
-  return parseJsonSafely(jsonText);
+  const jsonText = scanBalanced(text, cursor);
+  return jsonText ? parseJsonSafely(jsonText) : undefined;
 }
 
 function readInitialStateFromWindow(): unknown {
@@ -240,17 +199,6 @@ function buildVariantOptions(child: RawObject, configurableOptions: RawObject[])
   });
 }
 
-function gramsFromWeight(weight: unknown, unit: unknown): number {
-  const num = toNumberOrUndefined(weight);
-  if (num === undefined) return 0;
-  const u = String(unit ?? '').toLowerCase();
-  if (u === 'kg') return Math.round(num * 1000);
-  if (u === 'g') return Math.round(num);
-  if (u === 'lb') return Math.round(num * 453.59237);
-  if (u === 'oz') return Math.round(num * 28.3495);
-  return 0;
-}
-
 function convertVariants(
   configurableChildren: RawObject[],
   configurableOptions: RawObject[]
@@ -341,9 +289,8 @@ export async function extractShadowshopProduct(
     throw new Error('window.__INITIAL_STATE__ 中未找到商品数据');
   }
 
-  const platform: PlatformCode = 'shadowshop';
   return {
-    platform,
+    platform: 'shadowshop',
     source_url: url,
     source_product_id: toStringOrUndefined(current.id),
     product: convertProduct(current, state, url),

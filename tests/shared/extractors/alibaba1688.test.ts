@@ -1,17 +1,8 @@
+import fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { extractAlibaba1688Product } from '@/shared/extractors/alibaba1688';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const OFFER_URL =
   'https://detail.1688.com/offer/987833987148.html?spm=a26352.13672862.searchofferinput';
@@ -274,6 +265,106 @@ describe('extractAlibaba1688Product', () => {
     const doc = createDocWithContext(script);
     await expect(extractAlibaba1688Product(OFFER_URL, doc)).rejects.toThrow(
       'window.context 中未找到商品标题'
+    );
+  });
+
+  it('preserves numeric-key lookalikes inside quoted titles', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.nat(), fc.string(), async (id, suffix) => {
+        const title = '图案 {' + id + ': "货号"},' + id + ':\\' + suffix;
+        const script = buildContextScript().replace('"女童裤子2026秋季新款儿童喇叭裤"', () =>
+          JSON.stringify(title)
+        );
+        const { product } = await extractAlibaba1688Product(
+          OFFER_URL,
+          createDocWithContext(script)
+        );
+        expect(product.title).toBe(title);
+      }),
+      { numRuns: 32 }
+    );
+  });
+
+  it('R11: delayed detail bodies enrich only before the deadline and keep base variants', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 0, max: 20000 }), async (delay) => {
+        let aborted = false;
+        global.fetch = vi.fn(
+          async (_url, init) =>
+            ({
+              ok: true,
+              text: () =>
+                new Promise<string>((resolve, reject) => {
+                  const timer = setTimeout(
+                    () => resolve('var offer_details={"content":"<p>extra</p>"}'),
+                    delay
+                  );
+                  init?.signal?.addEventListener(
+                    'abort',
+                    () => {
+                      aborted = true;
+                      clearTimeout(timer);
+                      reject(new Error('timed out'));
+                    },
+                    { once: true }
+                  );
+                }),
+            }) as Response
+        );
+        const pending = extractAlibaba1688Product(
+          OFFER_URL,
+          createDocWithContext(buildContextScript())
+        );
+        await vi.advanceTimersByTimeAsync(10000);
+        const { product } = await pending;
+        expect(aborted).toBe(delay >= 10000);
+        expect(product.description_html?.includes('<p>extra</p>')).toBe(delay < 10000);
+        expect(product.variants).toHaveLength(2);
+        expect(vi.getTimerCount()).toBe(0);
+      }),
+      { numRuns: 32, examples: [[9999], [10000], [10001]] }
+    );
+  });
+
+  it('uses the first wholesale tier for an unpriced SKU and preserves an explicit zero', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1, max: 999999 }),
+        fc.boolean(),
+        async (cents, reverse) => {
+          const first = (cents / 100).toFixed(2);
+          const tiers = [
+            { beginAmount: 10, price: first },
+            { beginAmount: 100, price: '0.46' },
+          ];
+          if (reverse) tiers.reverse();
+          const script = buildContextScript()
+            .replace('"discountPrice": "19.90", "price": "19.90",', '')
+            .replace(
+              '"discountPrice": "19.90", "price": "29.90"',
+              '"discountPrice": 0, "price": "29.90"'
+            )
+            .replace(/"currentPrices":\s*\[.*?\]/, '"currentPrices":' + JSON.stringify(tiers));
+          const { product } = await extractAlibaba1688Product(
+            OFFER_URL,
+            createDocWithContext(script)
+          );
+          expect(product.variants.map((v) => v.price)).toEqual([first, '0.00']);
+          const unknown = script.replace(/"currentPrices":\s*\[.*?\]/, '"currentPrices":[]');
+          await expect(
+            extractAlibaba1688Product(OFFER_URL, createDocWithContext(unknown))
+          ).rejects.toThrow(/报价/);
+        }
+      ),
+      {
+        numRuns: 32,
+        examples: [
+          [55, false],
+          [55, true],
+        ],
+      }
     );
   });
 });

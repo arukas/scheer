@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, PLATFORM_KEYS } from '@/shared/schema';
 import type { Config } from '@/shared/schema';
@@ -662,4 +663,118 @@ describe('background request boundaries', () => {
       expect(chrome.tabs.query).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('never submits a different product after navigation between status and extraction', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.uuid(), async (id) => {
+        vi.mocked(chrome.tabs.sendMessage)
+          .mockResolvedValueOnce(pageStatus)
+          .mockResolvedValueOnce({
+            success: true,
+            payload: { ...payload, source_url: 'https://shop.example/products/' + id },
+          });
+        expect(await request({ type: 'CREATE_PRODUCT' })).toMatchObject({ success: false });
+        expect(fetch).not.toHaveBeenCalled();
+      }),
+      { numRuns: 20 }
+    );
+  });
+
+  it('R03: local history outcomes never change the single remote create outcome', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uuid(),
+        fc.boolean(),
+        fc.boolean(),
+        async (id, success, brokenHistory) => {
+          fail.history = brokenHistory;
+          vi.mocked(fetch)
+            .mockClear()
+            .mockResolvedValueOnce(
+              new Response(
+                JSON.stringify(success ? { product_id: id, log_id: 'log-' + id } : { message: id }),
+                { status: success ? 200 : 409 }
+              )
+            );
+          const reply = await request({ type: 'CREATE_PRODUCT' });
+          expect(reply).toMatchObject(
+            success
+              ? { success: true, data: { product_id: id, log_id: 'log-' + id } }
+              : { success: false, error: expect.stringContaining(id) }
+          );
+          expect(fetch).toHaveBeenCalledOnce();
+        }
+      ),
+      { numRuns: 32 }
+    );
+  });
+
+  it('R09: a burst of import requests owns one window until its generation is cancelled', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 2, maxLength: 12 }),
+        async (ids) => {
+          vi.mocked(chrome.windows.create).mockClear();
+          const results = await Promise.all(ids.map((id) => propose(undefined, 'request-' + id)));
+          expect(results[0]).toEqual({ success: true });
+          for (const busy of results.slice(1))
+            expect(busy).toMatchObject({ success: false, code: 'IMPORT_BUSY' });
+          expect(chrome.windows.create).toHaveBeenCalledOnce();
+          const gen = generation();
+          expect(await importAction('CANCEL_CONFIG_IMPORT', 'old-' + gen)).toMatchObject({
+            success: false,
+          });
+          expect(generation()).toBe(gen);
+          expect(await importAction('CANCEL_CONFIG_IMPORT', gen)).toMatchObject({ success: true });
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
+
+  it('R07: late token responses cannot repopulate the cache after switching away and back', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.uuid(), async (suffix) => {
+        const current = structuredClone(storedConfig);
+        values['local:config'] = current;
+        let release!: (value: Response) => void;
+        let started!: () => void;
+        const waiting = new Promise<void>((done) => {
+          started = done;
+        });
+        vi.mocked(fetch).mockImplementationOnce(
+          () =>
+            new Promise<Response>((done) => {
+              release = done;
+              started();
+            })
+        );
+        const pending = request({ type: 'REFRESH_TOKEN_STATUS' });
+        await waiting;
+        for (const secret of [suffix, current.server.secret]) {
+          expect(
+            await request({ type: 'SET_CONFIG', payload: { config: { server: { secret } } } })
+          ).toMatchObject({ success: true });
+        }
+        release(new Response(JSON.stringify({ token_expires_at: '2030-01-01T00:00:00Z' })));
+        await pending;
+        expect(values['local:token_status']).toBeUndefined();
+      }),
+      { numRuns: 24 }
+    );
+  });
+
+  it('uses the URL fallback for known stores without extracting the DOM', async () => {
+    const executeScript = vi.fn();
+    Object.assign(chrome, { scripting: { executeScript } });
+    vi.mocked(chrome.tabs.query).mockResolvedValue([
+      { id: 1, url: 'https://demo.myshopify.com/products/test' } as chrome.tabs.Tab,
+    ]);
+    vi.mocked(chrome.tabs.sendMessage).mockRejectedValue(new Error('content unavailable'));
+    expect(await request({ type: 'GET_PAGE_STATUS' })).toMatchObject({
+      platform: 'shopify',
+      canExtract: true,
+    });
+    expect(executeScript).not.toHaveBeenCalled();
+  });
 });

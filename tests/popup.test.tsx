@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
@@ -87,6 +88,39 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it('R12: streams of unrelated tab updates preserve page, token and submission', async () => {
+  const create = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === 'createProduct'
+  )!;
+  await act(async () => {
+    create.click();
+  });
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.tuple(
+          fc.integer({ min: 2, max: 20 }),
+          fc.constantFrom('loading', 'complete'),
+          fc.string()
+        ),
+        { minLength: 1, maxLength: 20 }
+      ),
+      async (events) => {
+        await act(async () => {
+          for (const [id, status, title] of events) {
+            updated(id, { status });
+            updated(1, { title });
+          }
+        });
+        expect(count('GET_PAGE_STATUS')).toBe(1);
+        expect(count('REFRESH_TOKEN_STATUS')).toBe(1);
+        expect(container.textContent).toContain('product-1');
+      }
+    ),
+    { numRuns: 24 }
+  );
 });
 
 it('ignores unrelated tab, title and icon events without clearing a creation result', async () => {

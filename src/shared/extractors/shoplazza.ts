@@ -6,33 +6,31 @@
  * 3. 转换为通用 Product。
  */
 
-import { toStringOrUndefined, normalizeSrc } from './helpers';
+import {
+  toStringOrUndefined,
+  normalizeSrc,
+  convertTags,
+  toNumberOrUndefined,
+  gramsFromWeight,
+  buildVariantOptions,
+  asObject,
+} from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
   ProductVariant,
-  VariantOption,
 } from '../schema';
+import { isPlainObject } from '../config';
 import { extractHandle } from '../platform';
-import { fetchJson } from '../fetch';
+import { fetchProductJson } from '../fetch';
 import { createLogger } from '../logger';
 import { formatPrice, formatCompareAtPrice } from '../price';
 
 const log = createLogger('shared/extractors/shoplazza');
 
-const API_TIMEOUT_MS = 10000;
-
 type RawObject = Record<string, unknown>;
-
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function extractProductIdFromDoc(doc?: Document): string {
   if (!doc) {
@@ -60,55 +58,28 @@ async function fetchShoplazzaProduct(url: string, resourceId: string): Promise<u
 
   log.debug('请求 ShopLazza 商品 API', { url: apiUrl.toString() });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  try {
-    return await fetchJson(apiUrl.toString(), {
-      signal: controller.signal,
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchProductJson(apiUrl.toString(), {
+    headers: { Accept: 'application/json' },
+  });
 }
 
-function findProductList(data: unknown): RawObject[] {
-  if (!data || typeof data !== 'object') return [];
-  const root = data as RawObject;
-
-  // 常见包装：{ data: { products: [...] } } 或 { data: { list: [...] } } 或 { data: [...] }
-  const candidates: unknown[] = [
-    root.data,
-    (root.data as RawObject)?.products,
-    (root.data as RawObject)?.list,
-  ];
-
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate) && candidate.length > 0) {
-      return candidate as RawObject[];
-    }
-    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-      // 尝试取对象里第一个数组
-      for (const value of Object.values(candidate as RawObject)) {
-        if (Array.isArray(value) && value.length > 0) {
-          return value as RawObject[];
-        }
-      }
-    }
-  }
-
-  return [];
-}
-
-function convertTags(tags: unknown): string[] | undefined {
-  if (Array.isArray(tags)) return tags.map(String);
-  if (typeof tags === 'string') {
-    const trimmed = tags.trim();
-    return trimmed ? trimmed.split(',').map((t) => t.trim()) : [];
-  }
-  return undefined;
+function findRequestedProduct(response: unknown, id: string): RawObject | undefined {
+  const data = asObject(response)?.data;
+  const nested = asObject(data) ?? {};
+  const named = [nested.products, nested.list].filter(Array.isArray);
+  const lists = Array.isArray(data)
+    ? [data]
+    : named.length
+      ? named
+      : Object.values(nested).filter(Array.isArray);
+  const products = lists
+    .flat()
+    .filter(isPlainObject)
+    .filter((product) => product.id != null || product.title || product.name);
+  const exact = products.find((product) => toStringOrUndefined(product.id) === id);
+  if (exact) return exact;
+  // 旧响应可能省略 ID，只有一个具名商品时才能按请求归属。
+  if (products.length === 1 && products[0].id == null) return products[0];
 }
 
 function convertOptions(options: RawObject[]): ProductOption[] {
@@ -118,39 +89,6 @@ function convertOptions(options: RawObject[]): ProductOption[] {
     position: idx + 1,
     values: Array.isArray(opt.values) ? opt.values.map(String) : [],
   }));
-}
-
-function buildVariantOptions(v: RawObject, productOptions: ProductOption[]): VariantOption[] {
-  const rawKeys = ['option1', 'option2', 'option3'] as const;
-
-  if (productOptions.length > 0) {
-    return productOptions.map((opt, idx) => {
-      const rawValue = v[rawKeys[idx]] as unknown;
-      return {
-        name: opt.name,
-        value: toStringOrUndefined(rawValue) ?? '',
-      };
-    });
-  }
-
-  return rawKeys
-    .map((key, idx) => {
-      const value = toStringOrUndefined(v[key]);
-      if (value == null) return null;
-      return { name: `Option ${idx + 1}`, value };
-    })
-    .filter((item): item is VariantOption => item !== null);
-}
-
-function gramsFromWeight(weight: unknown, unit: unknown): number {
-  const num = toNumberOrUndefined(weight);
-  if (num === undefined) return 0;
-  const u = String(unit ?? '').toLowerCase();
-  if (u === 'kg') return Math.round(num * 1000);
-  if (u === 'g') return Math.round(num);
-  if (u === 'lb') return Math.round(num * 453.59237);
-  if (u === 'oz') return Math.round(num * 28.3495);
-  return 0;
 }
 
 function convertImages(rawImages: unknown[]): ProductImage[] {
@@ -246,16 +184,11 @@ export async function extractShoplazzaProduct(
   const productId = extractProductIdFromDoc(doc);
   const data = await fetchShoplazzaProduct(url, productId);
 
-  const products = findProductList(data);
-  if (products.length === 0) {
-    throw new Error('ShopLazza API 未返回商品数据');
-  }
-
-  const rawProduct = products[0];
-  const platform: PlatformCode = 'shoplazza';
+  const rawProduct = findRequestedProduct(data, productId);
+  if (!rawProduct) throw new Error('ShopLazza API 未返回商品数据');
 
   return {
-    platform,
+    platform: 'shoplazza',
     source_url: url,
     source_product_id: toStringOrUndefined(rawProduct.id) ?? productId,
     product: convertProduct(rawProduct, url),

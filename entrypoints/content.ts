@@ -1,15 +1,8 @@
 import { defineContentScript } from 'wxt/sandbox';
 import { createLogger } from '../src/shared/logger';
-import { getPageStatus, isAllowedProductUrl } from '../src/shared/platform';
-import type { PageStatus } from '../src/shared/platform';
+import { getPageStatus, createDocumentPlatformReader } from '../src/shared/platform';
 import { onMessage } from '../src/shared/messaging';
 import { extractProduct } from '../src/shared/extract';
-
-function getCurrentPageStatus(): Promise<PageStatus> {
-  const url = location.href;
-  const html = isAllowedProductUrl(url) ? document.documentElement.outerHTML : undefined;
-  return getPageStatus(url, html);
-}
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -22,6 +15,8 @@ export default defineContentScript({
     }
     win.__SCHEER_CONTENT_INITIALIZED__ = true;
 
+    const readPlatform = createDocumentPlatformReader(document);
+    const getCurrentPageStatus = () => getPageStatus(location.href, readPlatform);
     const log = createLogger('content/main');
 
     // 先注册消息监听，确保即使后面的异步探测失败，popup/background 也能与本脚本通信

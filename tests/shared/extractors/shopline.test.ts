@@ -1,34 +1,9 @@
+import { createFetchResponse } from './fetch-response';
+import fc from 'fast-check';
 import { describe, it, expect, vi, type Mock, beforeEach } from 'vitest';
 import { extractShoplineProduct } from '@/shared/extractors/shopline';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
-
-function createFetchResponse(overrides: {
-  ok: boolean;
-  status?: number;
-  text: string;
-  contentType?: string | null;
-}) {
-  return {
-    ok: overrides.ok,
-    status: overrides.status ?? (overrides.ok ? 200 : 500),
-    statusText: overrides.ok ? 'OK' : 'Internal Server Error',
-    text: async () => overrides.text,
-    headers: {
-      get: () => overrides.contentType ?? null,
-    },
-  };
-}
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const sampleResponse = {
   products: [
@@ -140,5 +115,27 @@ describe('extractShoplineProduct', () => {
     await expect(
       extractShoplineProduct('https://shoplinedemo.myshopline.com/products/test')
     ).rejects.toThrow('500');
+  });
+
+  it('R04: both prices use cents and comparison price is at least sale price', async () => {
+    const cents = fc.nat(99999999);
+    const decimal = (n: number) => Math.floor(n / 100) + '.' + String(n % 100).padStart(2, '0');
+    await fc.assert(
+      fc.asyncProperty(cents, cents, fc.boolean(), async (sale, compare, asText) => {
+        const sample = structuredClone(sampleResponse);
+        Object.assign(sample.products[0].variants[0], {
+          price: asText ? String(sale) : sale,
+          compare_at_price: asText ? String(compare) : compare,
+        });
+        fetchMock.mockResolvedValueOnce(
+          createFetchResponse({ ok: true, text: JSON.stringify(sample) })
+        );
+        const { product } = await extractShoplineProduct('https://shop.example/products/test');
+        expect(product.variants[0]).toMatchObject({
+          price: decimal(sale),
+          compare_at_price: decimal(Math.max(sale, compare)),
+        });
+      })
+    );
   });
 });

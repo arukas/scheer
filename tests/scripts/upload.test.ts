@@ -1,4 +1,5 @@
 // @vitest-environment node
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -165,5 +166,28 @@ describe('artifact upload', () => {
     const { zipPath } = await artifact();
     mocks.send.mockRejectedValueOnce(new Error('S3 unavailable'));
     await expect(uploadArtifacts(zipPath, undefined, config)).rejects.toThrow('S3 unavailable');
+  });
+
+  it('R15: changing any byte in the release directory prevents upload', async () => {
+    const { zipPath, dirPath } = await artifact();
+    const file = join(dirPath, 'assets/background.js');
+    const original = await readFile(file);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: original.length - 1 }),
+        fc.integer({ min: 1, max: 255 }),
+        async (index, mask) => {
+          const changed = Buffer.from(original);
+          changed[index] ^= mask;
+          await writeFile(file, changed);
+          await expect(
+            uploadArtifacts(zipPath, dirPath, { ...config, uploadDir: true })
+          ).rejects.toThrow();
+          expect(mocks.client).not.toHaveBeenCalled();
+          expect(mocks.send).not.toHaveBeenCalled();
+        }
+      ),
+      { numRuns: 32 }
+    );
   });
 });

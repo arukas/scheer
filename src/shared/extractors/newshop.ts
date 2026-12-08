@@ -4,10 +4,9 @@
  * 请求 `/api/store/products/<handle>` 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, normalizeSrc } from './helpers';
+import { toStringOrUndefined, normalizeSrc, convertTags } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -15,10 +14,8 @@ import type {
   VariantOption,
 } from '../schema';
 import { extractHandle } from '../platform';
-import { fetchJson } from '../fetch';
+import { fetchProductJson } from '../fetch';
 import { formatPrice, formatCompareAtPrice } from '../price';
-
-const API_TIMEOUT_MS = 10000;
 
 type RawObject = Record<string, unknown>;
 
@@ -29,27 +26,9 @@ async function fetchNewshopProduct(url: string): Promise<unknown> {
   }
 
   const apiUrl = new URL(`/api/store/products/${handle}`, url).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  try {
-    return await fetchJson(apiUrl, {
-      signal: controller.signal,
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function convertTags(tags: unknown): string[] | undefined {
-  if (Array.isArray(tags)) return tags.map(String);
-  if (typeof tags === 'string') {
-    const trimmed = tags.trim();
-    return trimmed ? trimmed.split(',').map((t) => t.trim()) : [];
-  }
-  return undefined;
+  return fetchProductJson(apiUrl, {
+    headers: { Accept: 'application/json' },
+  });
 }
 
 function convertOptions(options: RawObject[]): ProductOption[] {
@@ -220,9 +199,8 @@ export async function extractNewshopProduct(url: string): Promise<CreateProductP
     throw new Error('NewShop API 返回格式异常');
   }
 
-  const platform: PlatformCode = 'newshop';
   return {
-    platform,
+    platform: 'newshop',
     source_url: url,
     source_product_id: data.ID != null ? String(data.ID) : undefined,
     product: convertProduct(data),

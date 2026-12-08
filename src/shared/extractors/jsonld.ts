@@ -13,14 +13,11 @@ import type {
   ProductImage,
   ProductVariant,
 } from '../schema';
+import { isPlainObject } from '../config';
 import { extractHandle } from '../platform';
 import { formatPrice } from '../price';
 
 type RawObject = Record<string, unknown>;
-
-function isRawObject(value: unknown): value is RawObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function hasType(node: RawObject, type: string): boolean {
   return node['@type'] === type || (Array.isArray(node['@type']) && node['@type'].includes(type));
@@ -31,7 +28,7 @@ function parseLdJsonScripts(doc: Document): RawObject[] {
   for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
     try {
       const parsed: unknown = JSON.parse(script.textContent ?? '');
-      result.push(...(Array.isArray(parsed) ? parsed : [parsed]).filter(isRawObject));
+      result.push(...(Array.isArray(parsed) ? parsed : [parsed]).filter(isPlainObject));
     } catch {
       // 无效 JSON-LD 脚本不影响后续脚本。
     }
@@ -41,7 +38,7 @@ function parseLdJsonScripts(doc: Document): RawObject[] {
 
 function findProductGraph(nodes: unknown[]): RawObject | null {
   for (const node of nodes) {
-    if (!isRawObject(node)) continue;
+    if (!isPlainObject(node)) continue;
     if (hasType(node, 'Product')) return node;
     if (Array.isArray(node['@graph'])) {
       const found = findProductGraph(node['@graph']);
@@ -83,7 +80,7 @@ function extractVariants(product: RawObject): {
   options: { name: string; values: string[] } | null;
 } {
   const offers = Array.isArray(product.offers) ? product.offers : [product.offers];
-  if (offers.length === 0 || !isRawObject(offers[0])) {
+  if (offers.length === 0 || !isPlainObject(offers[0])) {
     throw new Error('JSON-LD 缺少有效商品报价');
   }
   if (offers.length > 1) {

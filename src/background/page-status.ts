@@ -1,7 +1,7 @@
 import { createLogger } from '../shared/logger';
 import { sendTabMessage } from '../shared/messaging';
 import type { MessageRequest, MessageType, MessageResponses } from '../shared/messaging';
-import { getPageStatus, isAllowedProductUrl } from '../shared/platform';
+import { getPageStatus, detectPlatformByHtml } from '../shared/platform';
 import type { PageStatus } from '../shared/platform';
 
 const log = createLogger('background/page-status');
@@ -81,7 +81,7 @@ export async function getActivePageStatus(): Promise<ActivePageStatus | null> {
   if (!tab) return null;
   const url = tab.url ?? '';
 
-  if (tab.id) {
+  if (tab.id != null) {
     try {
       const status = await sendToContentScript(tab.id, { type: 'GET_PAGE_STATUS' });
       return { tab, status, source: 'content' };
@@ -90,14 +90,12 @@ export async function getActivePageStatus(): Promise<ActivePageStatus | null> {
     }
   }
 
-  if (tab.id && isAllowedProductUrl(url)) {
-    const html = await getTabHtml(tab.id);
-    if (html) {
-      const status = await getPageStatus(url, html);
-      return { tab, status, source: 'scripting' };
-    }
-  }
-
-  const status = await getPageStatus(url);
-  return { tab, status, source: 'url' };
+  const tabId = tab.id;
+  let usedHtml = false;
+  const status = await getPageStatus(url, async () => {
+    const html = tabId == null ? null : await getTabHtml(tabId);
+    usedHtml = Boolean(html);
+    return html ? detectPlatformByHtml(html) : null;
+  });
+  return { tab, status, source: usedHtml ? 'scripting' : 'url' };
 }

@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { submitCreateProduct, testBackendConnection } from '@/shared/api';
 import { exportDebugLogs, getDebugLogs, setDebugLogs, appendDebugLog } from '@/shared/storage';
@@ -134,4 +135,40 @@ describe('API log credential boundaries', () => {
       expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(secret);
     }
   );
+
+  it('R02: generated credential headers reach the request and are redacted from its diagnostics', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uuid(),
+        fc.constantFrom('', 'Bearer', 'Custom'),
+        fc.nat(),
+        async (id, prefix, n) => {
+          const value = 'fixture-' + id;
+          const header = 'X-Integration-' + n;
+          const server = {
+            ...DEFAULT_CONFIG.server,
+            base: 'https://api.example.test',
+            secret: value,
+            secret_header: header,
+            secret_prefix: prefix,
+          };
+          const fetchMock = vi.fn<typeof fetch>(
+            async () => new Response(JSON.stringify({ message: 'echo ' + value }), { status: 401 })
+          );
+          vi.stubGlobal('fetch', fetchMock);
+          await expect(testBackendConnection(server)).rejects.toThrow('echo <redacted>');
+          expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get(header)).toBe(
+            prefix ? prefix + ' ' + value : value
+          );
+          const output = JSON.stringify([
+            vi.mocked(console.log).mock.calls,
+            vi.mocked(console.warn).mock.calls,
+            vi.mocked(console.error).mock.calls,
+          ]);
+          expect(output + exportDebugLogs(await getDebugLogs())).not.toContain(value);
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
 });

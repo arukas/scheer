@@ -1,34 +1,9 @@
+import { createFetchResponse } from './fetch-response';
+import fc from 'fast-check';
 import { describe, it, expect, vi, type Mock, beforeEach } from 'vitest';
 import { extractNewshopProduct } from '@/shared/extractors/newshop';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
-
-function createFetchResponse(overrides: {
-  ok: boolean;
-  status?: number;
-  text: string;
-  contentType?: string | null;
-}) {
-  return {
-    ok: overrides.ok,
-    status: overrides.status ?? (overrides.ok ? 200 : 500),
-    statusText: overrides.ok ? 'OK' : 'Internal Server Error',
-    text: async () => overrides.text,
-    headers: {
-      get: () => overrides.contentType ?? null,
-    },
-  };
-}
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const sampleResponse = {
   ID: 20014772,
@@ -199,4 +174,44 @@ describe('extractNewshopProduct', () => {
       );
     }
   );
+
+  it('R06: position ties keep source order and variant values stay attached to their dimension', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.option(fc.integer({ min: 0, max: 4 })), { minLength: 1, maxLength: 8 }),
+        async (positions) => {
+          const attrs = positions.map((position, i) => ({
+            name: 'Axis' + i,
+            position,
+            value: ['Value' + i],
+          }));
+          fetchMock.mockResolvedValueOnce(
+            createFetchResponse({
+              ok: true,
+              text: JSON.stringify({
+                ...sampleResponse,
+                variant_attrs: attrs,
+                variants: [
+                  {
+                    ...sampleResponse.variants[0],
+                    attrs: [...attrs].reverse().map((a) => ({ name: a.name, value: a.value[0] })),
+                  },
+                ],
+              }),
+            })
+          );
+          const { product } = await extractNewshopProduct('https://shop.example/products/test');
+          const expected = [0, 1, 2, 3, 4, null].flatMap((rank) =>
+            attrs.filter((a) => a.position === rank)
+          );
+          expect(product.options?.map((o) => [o.position, o.name])).toEqual(
+            expected.map((a, i) => [i + 1, a.name])
+          );
+          expect(product.variants[0].options).toEqual(
+            expected.map((a) => ({ name: a.name, value: a.value[0] }))
+          );
+        }
+      )
+    );
+  });
 });

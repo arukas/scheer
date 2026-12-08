@@ -52,9 +52,8 @@ export function extractAlibaba1688OfferIdFromUrl(url: string): string | null {
   }
 }
 
-function isTikTokHost(host: string): boolean {
-  const h = host.toLowerCase();
-  return h.includes('tiktok') || h.includes('.tk');
+function isDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
 }
 
 /**
@@ -93,7 +92,7 @@ const AMAZON_DOMAINS = [
  */
 export function isAmazonHost(host: string): boolean {
   const h = host.toLowerCase();
-  return AMAZON_DOMAINS.some((domain) => h === domain || h.endsWith(`.${domain}`));
+  return AMAZON_DOMAINS.some((domain) => isDomain(h, domain));
 }
 
 /**
@@ -125,7 +124,7 @@ export function extractAmazonAsinFromUrl(url: string): string | null {
  * 判断 URL 是否处于扩展支持的采集范围。
  * - 仅允许 https 页面
  * - 路径需包含 /products/ 或 /product/
- * - TikTok 相关域名（host 含 tiktok 或 .tk）豁免路径检查
+ * - TikTok 相关域名（tiktok.com 及其子域名、.tk 域名）豁免路径检查
  * - Amazon 站点（含国际站）要求 /dp/<ASIN> 或 /gp/product/<ASIN>
  * - 1688（detail.1688.com）要求 /offer/<offerId>.html
  */
@@ -135,7 +134,7 @@ export function isAllowedProductUrl(url: string): boolean {
     if (u.protocol !== 'https:') return false;
 
     const host = u.hostname.toLowerCase();
-    if (isTikTokHost(host)) return true;
+    if (isDomain(host, 'tiktok.com') || host.endsWith('.tk')) return true;
     if (isAmazonHost(host)) return extractAmazonAsinFromUrl(url) !== null;
     if (isAlibaba1688Host(host)) return extractAlibaba1688OfferIdFromUrl(url) !== null;
 
@@ -153,7 +152,7 @@ export function extractHandle(url: string): { host: string; handle: string | nul
     const paths = u.pathname.split('/').filter(Boolean);
 
     for (const segment of PRODUCT_PATH_SEGMENTS) {
-      const idx = paths.indexOf(segment);
+      const idx = paths.findIndex((part) => part.toLowerCase() === segment);
       if (idx >= 0) {
         const handle = paths[idx + 1] ?? null;
         if (handle) return { host, handle };
@@ -173,15 +172,15 @@ export function detectPlatformByUrl(url: string): PlatformKey | null {
     const path = u.pathname.toLowerCase();
 
     // TikTok Shop
-    if (host.includes('tiktok.com') && path.includes('/view/product/')) {
+    if (isDomain(host, 'tiktok.com') && path.includes('/view/product/')) {
       return 'tiktok';
     }
-    if (host.includes('shop.tiktok.com')) {
+    if (isDomain(host, 'shop.tiktok.com')) {
       return 'tiktok';
     }
 
     // Shopify 官方托管域名
-    if (host.endsWith('myshopify.com')) {
+    if (isDomain(host, 'myshopify.com')) {
       return 'shopify';
     }
 
@@ -296,18 +295,48 @@ export function detectPlatformByHtml(html: string): PlatformKey | null {
   return null;
 }
 
-export async function detectPlatform(url: string, html?: string): Promise<PlatformKey | null> {
+/** 仅缓存 DOM 指纹，URL 范围和平台开关每次重新检查。 */
+export function createDocumentPlatformReader(doc: Document): () => PlatformKey | null {
+  let cached: PlatformKey | null | undefined;
+  let observer: MutationObserver | undefined;
+  return () => {
+    if (cached !== undefined && !observer?.takeRecords().length) return cached;
+    const html = doc.documentElement?.outerHTML ?? '';
+    const platform = detectPlatformByHtml(html);
+    // template.content 是独立 DocumentFragment，观察 document 无法捕获其中的修改。
+    if (html.includes('template') && doc.getElementsByTagNameNS('*', 'template').length) {
+      observer?.disconnect();
+      cached = undefined;
+    } else {
+      observer ??= new MutationObserver(() => {
+        cached = undefined;
+        observer?.disconnect();
+      });
+      observer.observe(doc, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      cached = platform;
+    }
+    return platform;
+  };
+}
+
+type PageFingerprint = string | (() => PlatformKey | null | Promise<PlatformKey | null>);
+
+export async function detectPlatform(
+  url: string,
+  fingerprint?: PageFingerprint
+): Promise<PlatformKey | null> {
   // 1. 先按 URL 规则快速判断
   const byUrl = detectPlatformByUrl(url);
   if (byUrl) return byUrl;
 
   // 2. 通过页面引用的脚本 host / path 判断平台，不再主动调 API 探测
-  if (html) {
-    const byHtml = detectPlatformByHtml(html);
-    if (byHtml) return byHtml;
-  }
-
-  return null;
+  if (typeof fingerprint === 'function') return fingerprint();
+  return fingerprint ? detectPlatformByHtml(fingerprint) : null;
 }
 
 export async function checkCanExtract(
@@ -322,7 +351,10 @@ export async function checkCanExtract(
   return { canExtract: true, reason: t('platformRecognized') };
 }
 
-export async function getPageStatus(url: string, html?: string): Promise<PageStatus> {
+export async function getPageStatus(
+  url: string,
+  fingerprint?: PageFingerprint
+): Promise<PageStatus> {
   if (!isAllowedProductUrl(url)) {
     return {
       url,
@@ -332,7 +364,7 @@ export async function getPageStatus(url: string, html?: string): Promise<PageSta
     };
   }
 
-  const platform = await detectPlatform(url, html);
+  const platform = await detectPlatform(url, fingerprint);
   const { canExtract, reason } = await checkCanExtract(platform);
   return { url, platform, canExtract, reason };
 }

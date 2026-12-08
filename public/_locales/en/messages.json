@@ -1,4 +1,7 @@
 {
+  "sourcePageChanged": {
+    "message": "The product page changed during extraction. Try again on the current page."
+  },
   "extensionName": { "message": "Scheer Product Assistant" },
   "extensionDescription": {
     "message": "Collect visible product information and send it to your configured backend service."

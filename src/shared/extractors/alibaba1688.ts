@@ -8,13 +8,19 @@
  * 2. 详情 HTML：result.data.description.fields.detailUrl 指向 itemcdn.tmall.com，
  *    响应为 `var offer_details={"content":"..."}`；该 CDN 返回 CORS *，content script 可直接 fetch。
  * 3. 价格：1688 为批发阶梯价（skuPriceScale 如 "19.90-29.90"），SKU 级取
- *    skuInfoMap[].discountPrice ?? price；划线价仅在原始 price 更高时输出。
+ *    SKU 折扣价、原价，均缺失时取起订量最低的批发阶梯价。
  */
 
-import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
+import {
+  toStringOrUndefined,
+  parseJsonSafely,
+  normalizeSrc,
+  scanBalanced,
+  asObject,
+  toNumberOrUndefined,
+} from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -37,19 +43,6 @@ const DETAIL_PREFIX_RE = /^[^=]*=\s*/;
 // 基础工具
 // ============================================================================
 
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function asObject(value: unknown): RawObject | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as RawObject)
-    : undefined;
-}
-
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
@@ -64,44 +57,12 @@ function getPath(obj: unknown, ...path: string[]): unknown {
   return current;
 }
 
-/**
- * 字符串感知的平衡括号扫描。
- * 从 text[start]（须为 { 或 [）开始，返回括号配平的子串；失败返回 null。
- */
-function scanBalanced(text: string, start: number): string | null {
-  const stack: string[] = [];
-  let inStr = false;
-  let quote = '';
-  let escaped = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inStr) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === quote) inStr = false;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      inStr = true;
-      quote = ch;
-    } else if (ch === '{' || ch === '[') {
-      stack.push(ch);
-    } else if (ch === '}' || ch === ']') {
-      const open = stack.pop();
-      if (!open) return null;
-      if (stack.length === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-
 // ============================================================================
 // window.context 注水对象解析
 // ============================================================================
 
 /**
  * 从内联 script 中提取 window.context 注水对象。
- * 数字键补引号的正则不感知字符串字面量，但实测 blob 中字符串值不含 `{数字:` 形态，可接受。
  */
 function readContextObject(doc: Document): RawObject {
   const scripts = doc.querySelectorAll('script');
@@ -115,7 +76,7 @@ function readContextObject(doc: Document): RawObject {
     if (anchorIdx === -1) continue;
 
     let i = anchorIdx + CONTEXT_ANCHOR.length;
-    while (i < text.length && ' \n\t'.includes(text[i])) i++;
+    while (i < text.length && /\s/.test(text[i])) i++;
     if (text[i] !== '{') continue;
 
     const blob = scanBalanced(text, i);
@@ -123,7 +84,11 @@ function readContextObject(doc: Document): RawObject {
       throw new Error('window.context 注水对象括号扫描失败');
     }
 
-    const fixed = blob.replace(/([{,])(\s*)(\d+):/g, '$1$2"$3":');
+    // 匹配完整 JSON 字符串，只有字符串以外的数字键才加引号。
+    const fixed = blob.replace(
+      /"(?:\\.|[^"\\])*"|([{,]\s*)(\d+)(?=\s*:)/g,
+      (token, prefix, digits) => (digits === undefined ? token : prefix + '"' + digits + '"')
+    );
     const parsed = parseJsonSafely(fixed);
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('window.context 注水对象不是有效 JSON');
@@ -328,13 +293,35 @@ function convertImages(
     }));
 }
 
+function readPrice(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return undefined;
+  const price = toNumberOrUndefined(raw);
+  return price !== undefined && price >= 0 ? price : undefined;
+}
+
+function firstWholesalePrice(tradeModel: RawObject | undefined): number | undefined {
+  let price: number | undefined;
+  let minimum = Infinity;
+  for (const row of asArray(getPath(tradeModel, 'offerPriceModel', 'currentPrices'))) {
+    const tier = asObject(row);
+    const amount = toNumberOrUndefined(tier?.beginAmount) ?? Infinity;
+    const value = readPrice(tier?.price);
+    if (value !== undefined && (price === undefined || amount < minimum)) {
+      price = value;
+      minimum = amount;
+    }
+  }
+  return price;
+}
+
 function convertVariants(
   skuModel: RawObject | undefined,
   options: ProductOption[],
   skuProps: SkuProp[],
   images: ProductImage[],
   grams: number,
-  weight: number | undefined
+  weight: number | undefined,
+  wholesalePrice: number | undefined
 ): ProductVariant[] {
   const skuInfoMap = asObject(skuModel?.skuInfoMap) ?? {};
   const entries = Object.values(skuInfoMap);
@@ -361,13 +348,12 @@ function convertVariants(
         value: values[optIdx] ?? '',
       }));
 
-      const price = formatPrice(entry.discountPrice ?? entry.price);
-      const rawPrice = toNumberOrUndefined(entry.price);
-      const sellPrice = toNumberOrUndefined(price);
+      const rawPrice = readPrice(entry.price);
+      const sellPrice = readPrice(entry.discountPrice) ?? rawPrice ?? wholesalePrice;
+      if (sellPrice === undefined) throw new Error('1688 SKU 缺少有效报价');
+      const price = formatPrice(sellPrice);
       const compareAt =
-        rawPrice !== undefined && sellPrice !== undefined && rawPrice > sellPrice
-          ? rawPrice.toFixed(2)
-          : undefined;
+        rawPrice !== undefined && rawPrice > Number(price) ? rawPrice.toFixed(2) : undefined;
 
       const skuId = toStringOrUndefined(entry.skuId);
       const specId = toStringOrUndefined(entry.specId);
@@ -392,19 +378,16 @@ function convertVariants(
 
 /** 无 SKU 商品兜底：取 tradeModel 当前阶梯价首档 */
 function buildFallbackVariant(
-  model: RawObject | undefined,
+  price: number | undefined,
   grams: number,
   weight: number | undefined
 ): ProductVariant {
-  const tradeModel = asObject(model?.tradeModel);
-  const currentPrices = asArray(getPath(tradeModel, 'offerPriceModel', 'currentPrices'));
-  const firstPrice = toStringOrUndefined(asObject(currentPrices[0])?.price);
-  const price = formatPrice(firstPrice ?? tradeModel?.minPrice ?? tradeModel?.maxPrice);
+  if (price === undefined) throw new Error('1688 商品缺少有效报价');
 
   return {
     position: 1,
     title: 'Default Title',
-    price,
+    price: formatPrice(price),
     options: [{ name: 'Title', value: 'Default Title' }],
     grams,
     weight: weight ?? null,
@@ -443,9 +426,21 @@ export async function extractAlibaba1688Product(
   const images = convertImages(offerDetail, data);
 
   const skuModel = asObject(getPath(data, 'Root', 'fields', 'dataJson', 'skuModel'));
-  let variants = convertVariants(skuModel, options, skuProps, images, grams, unitWeight);
+  const tradeModel = asObject(model?.tradeModel);
+  const wholesalePrice = firstWholesalePrice(tradeModel);
+  let variants = convertVariants(
+    skuModel,
+    options,
+    skuProps,
+    images,
+    grams,
+    unitWeight,
+    wholesalePrice
+  );
   if (variants.length === 0) {
-    variants = [buildFallbackVariant(model, grams, unitWeight)];
+    const price =
+      wholesalePrice ?? readPrice(tradeModel?.minPrice) ?? readPrice(tradeModel?.maxPrice);
+    variants = [buildFallbackVariant(price, grams, unitWeight)];
   }
 
   const detailUrl = toStringOrUndefined(getPath(data, 'description', 'fields', 'detailUrl'));
@@ -458,8 +453,6 @@ export async function extractAlibaba1688Product(
   );
   const productType = toStringOrUndefined(offerDetail?.leafCategoryName);
 
-  const platform: PlatformCode = 'alibaba1688';
-
   const product: Product = {
     title,
     description_html: descriptionHtml,
@@ -471,7 +464,7 @@ export async function extractAlibaba1688Product(
   };
 
   return {
-    platform,
+    platform: 'alibaba1688',
     source_url: url,
     source_product_id: offerId,
     product,

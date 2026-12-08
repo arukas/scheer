@@ -6,10 +6,15 @@
  * 3. 转换为通用 Product。
  */
 
-import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
+import {
+  toStringOrUndefined,
+  parseJsonSafely,
+  normalizeSrc,
+  toNumberOrUndefined,
+  gramsFromWeight,
+} from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -23,13 +28,6 @@ import { formatPrice, formatCompareAtPrice } from '../price';
 const log = createLogger('shared/extractors/shopbase');
 
 type RawObject = Record<string, unknown>;
-
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function readInitialState(doc?: Document): RawObject {
   if (!doc) {
@@ -121,17 +119,6 @@ function buildVariantOptions(
     const value = valueId && valueId > 0 ? findOptionValueName(rawOptions, idx, valueId) : '';
     return { name: opt.name, value };
   });
-}
-
-function gramsFromWeight(weight: unknown, unit: unknown): number {
-  const num = toNumberOrUndefined(weight);
-  if (num === undefined) return 0;
-  const u = String(unit ?? '').toLowerCase();
-  if (u === 'kg') return Math.round(num * 1000);
-  if (u === 'g') return Math.round(num);
-  if (u === 'lb') return Math.round(num * 453.59237);
-  if (u === 'oz') return Math.round(num * 28.3495);
-  return 0;
 }
 
 function convertImages(rawImages: unknown[], mainImage: unknown): ProductImage[] {
@@ -238,10 +225,9 @@ function convertProduct(raw: RawObject, url: string): Product {
 export function extractShopbaseProduct(url: string, doc: Document): CreateProductPayload {
   const state = readInitialState(doc);
   const rawProduct = getRawProduct(state);
-  const platform: PlatformCode = 'shopbase';
 
   return {
-    platform,
+    platform: 'shopbase',
     source_url: url,
     source_product_id: toStringOrUndefined(rawProduct.id),
     product: convertProduct(rawProduct, url),

@@ -1,17 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { extractTiktokProduct } from '@/shared/extractors/tiktok';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 function createModernRouterData(
   productInfoOverrides?: Record<string, unknown>

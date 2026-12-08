@@ -1,17 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { extractAmazonProduct, parseAmazonPrice } from '@/shared/extractors/amazon';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const PAGE_URL = 'https://www.amazon.com/Test-Ring/dp/B0TEST00A2';
 

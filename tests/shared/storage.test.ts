@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   getConfig,
@@ -372,5 +373,37 @@ describe('storage', () => {
     await setConfig({ storage: { keep_history_days: 0 } });
     await appendHistory(old);
     expect(await getHistory()).toEqual([old]);
+  });
+
+  it('R08: concurrent clears and appends match a serial bounded log', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.boolean(), { minLength: 1, maxLength: 48 }),
+        fc.integer({ min: 1, max: 10 }),
+        async (clears, maxEntries) => {
+          await setDebugLogs({ ...enabledLogs, maxEntries, entries: [] });
+          const expected: string[] = [];
+          const tasks = clears.map((clear, i) => {
+            if (clear) {
+              expected.length = 0;
+              return clearDebugLogs();
+            }
+            const message = String(i);
+            expected.push(message);
+            return appendDebugLog({
+              message,
+              context: 'property',
+              level: 'info',
+              timestamp: '2026-01-01T00:00:00Z',
+            });
+          });
+          await Promise.all(tasks);
+          expect((await getDebugLogs()).entries.map((e) => e.message)).toEqual(
+            expected.slice(-maxEntries)
+          );
+        }
+      ),
+      { numRuns: 48 }
+    );
   });
 });

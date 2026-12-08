@@ -9,7 +9,7 @@
  * 纯 DOM 解析，不发起网络请求；移动端页面为有限兜底（尽力而为）。
  */
 
-import { toStringOrUndefined, parseJsonSafely, normalizeSrc } from './helpers';
+import { toStringOrUndefined, parseJsonSafely, normalizeSrc, scanBalanced } from './helpers';
 import type { CreateProductPayload, ProductImage, ProductOption, ProductVariant } from '../schema';
 import { extractAmazonAsinFromUrl } from '../platform';
 import { createLogger } from '../logger';
@@ -42,37 +42,6 @@ interface VariantEntry {
 
 function collapseWs(text: string): string {
   return text.replace(/[\s\xa0]+/g, ' ').trim();
-}
-
-/**
- * 字符串感知的平衡括号扫描。
- * 从 text[start]（须为 { 或 [）开始，返回括号配平的子串；失败返回 null。
- */
-function scanBalanced(text: string, start: number): string | null {
-  const stack: string[] = [];
-  let inStr = false;
-  let quote = '';
-  let escaped = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inStr) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === quote) inStr = false;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      inStr = true;
-      quote = ch;
-    } else if (ch === '{' || ch === '[') {
-      stack.push(ch);
-    } else if (ch === '}' || ch === ']') {
-      const open = stack.pop();
-      if (!open) return null;
-      if (stack.length === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
 }
 
 // ============================================================================

@@ -5,10 +5,9 @@
  * 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, parseJsonSafely } from './helpers';
+import { toStringOrUndefined, parseJsonSafely, asObject, toNumberOrUndefined } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -16,27 +15,12 @@ import type {
   VariantOption,
 } from '../schema';
 import { createLogger } from '../logger';
-import { fetchJson } from '../fetch';
+import { fetchProductJson } from '../fetch';
 import { formatPrice, formatCompareAtPrice } from '../price';
 
 const log = createLogger('shared/extractors/xshoppy');
 
-const API_TIMEOUT_MS = 10000;
-
 type RawObject = Record<string, unknown>;
-
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function asObject(value: unknown): RawObject | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as RawObject)
-    : undefined;
-}
 
 /** 读取商品 id：优先文档指定路径，退化到任意 input.product-id */
 function readProductId(doc?: Document): string | undefined {
@@ -59,26 +43,17 @@ function readProductId(doc?: Document): string | undefined {
 
 async function fetchPopDetail(url: string, productId: string): Promise<RawObject> {
   const apiUrl = new URL('/buyer/product/pop-detail', url).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  try {
-    const res = await fetchJson(apiUrl, {
-      method: 'POST',
-      signal: controller.signal,
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ product_id: productId }),
-    });
-    const root = asObject(res);
-    const data = asObject(root?.data);
-    if (!data) {
-      throw new Error('XShopPy API 返回格式异常');
-    }
-    return data;
-  } finally {
-    clearTimeout(timer);
+  const res = await fetchProductJson(apiUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ product_id: productId }),
+  });
+  const root = asObject(res);
+  const data = asObject(root?.data);
+  if (!data) {
+    throw new Error('XShopPy API 返回格式异常');
   }
+  return data;
 }
 
 /** 详情 HTML 清洗：data-original 懒加载属性并入 src，协议相对 URL 补 https: */
@@ -257,9 +232,8 @@ export async function extractXshoppyProduct(
 
   log.debug('XShopPy pop-detail 解析成功', { productId });
 
-  const platform: PlatformCode = 'xshoppy';
   return {
-    platform,
+    platform: 'xshoppy',
     source_url: url,
     source_product_id: toStringOrUndefined(data.id),
     product: convertProduct(data, doc),

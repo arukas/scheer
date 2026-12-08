@@ -1,17 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { extractShadowshopProduct } from '@/shared/extractors/shadowshop';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const sampleState = {
   config: {

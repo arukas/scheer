@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   ConfigError,
@@ -247,5 +248,56 @@ describe('shared configuration validation', () => {
     expect(() => sanitizeImportedConfig({ platforms: { shopify: false } })).toThrow();
     const platforms = Object.fromEntries(PLATFORM_KEYS.map((key) => [key, true]));
     expect(sanitizeImportedConfig({ platforms })).toEqual({ platforms });
+  });
+
+  it('R01: moving either resolved endpoint requires explicit credentials', () => {
+    const current = mergeWithDefaultConfig({
+      ...DEFAULT_CONFIG,
+      server: {
+        ...DEFAULT_CONFIG.server,
+        base: 'https://original.example',
+        secret: 'old',
+        headers: { 'X-Private': 'old-header' },
+      },
+    });
+    fc.assert(
+      fc.property(
+        fc.constantFrom('base', 'create_product_endpoint', 'current_user_endpoint'),
+        fc.nat(),
+        (key, id) => {
+          const target = 'https://shop-' + id + '.example/path';
+          const imported = { server: { [key]: target } };
+          expect(() => mergeImportedConfig(current, imported)).toThrow(/origin/);
+          const explicit = mergeImportedConfig(current, {
+            server: { ...imported.server, secret: 'new' },
+          });
+          expect(explicit.server.secret).toBe('new');
+          expect(explicit.server.headers).toBeUndefined();
+        }
+      )
+    );
+  });
+
+  it('R07: supported preferences survive all import encodings and a second merge', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('auto', 'en', 'zh-CN', 'es'),
+        fc.string({ maxLength: 24 }),
+        fc.integer({ min: 0, max: 10000 }),
+        (language, brand, limit) => {
+          const input = {
+            ui: { language, brand_name: brand },
+            storage: { max_history_items: limit },
+          };
+          const parsed = sanitizeImportedConfig(input);
+          expect(parseImportedConfigText(JSON.stringify(input))).toEqual(parsed);
+          expect(parseImportedConfigText(encodeBase64Json(input))).toEqual(parsed);
+          const next = validateConfig(input, DEFAULT_CONFIG);
+          expect(validateConfig(parsed, next)).toEqual(next);
+          expect(next.ui.brand_name).toBe(brand.trim());
+          expect(next.storage?.max_history_items).toBe(limit);
+        }
+      )
+    );
   });
 });

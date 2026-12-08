@@ -40,3 +40,21 @@ export async function fetchJson(url: string, options?: RequestInit): Promise<unk
     throw new Error(`响应不是合法 JSON：${preview || '(empty)'}`, { cause: err });
   }
 }
+
+/** 商品接口的时限覆盖响应体读取和解析。 */
+export async function fetchProductJson(
+  url: string,
+  options?: Pick<RequestInit, 'method' | 'body' | 'headers'>
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    return await fetchJson(url, {
+      ...options,
+      credentials: 'same-origin',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}

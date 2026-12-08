@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { extractJsonLdProduct } from '@/shared/extractors/jsonld';
 import { extractProduct } from '@/shared/extract';
@@ -106,4 +107,29 @@ describe('JSON-LD single-price boundary', () => {
       ).rejects.toThrow(/范围报价/);
     }
   );
+
+  it('R05: only one explicit non-negative price becomes a sellable variant', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.nat(99999999),
+        fc.boolean(),
+        fc.boolean(),
+        async (cents, wrapped, asText) => {
+          const price = cents / 100;
+          const quote = { '@type': 'Offer', price: asText ? String(price) : price };
+          const valid = await extract(wrapped ? [quote] : quote);
+          expect(valid.product.variants.map((v) => v.price)).toEqual([price.toFixed(2)]);
+          for (const invalid of [
+            [quote, quote],
+            { '@type': 'AggregateOffer', lowPrice: price, highPrice: price + 1 },
+            { price: -1 - price },
+            {},
+          ]) {
+            await expect(extract(invalid)).rejects.toThrow(/JSON-LD/);
+          }
+        }
+      ),
+      { numRuns: 36 }
+    );
+  });
 });

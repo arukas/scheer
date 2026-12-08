@@ -9,10 +9,9 @@
  * 参考：docs/design.md §2.4 / §7.2
  */
 
-import { toStringOrUndefined, parseJsonSafely } from './helpers';
+import { toStringOrUndefined, parseJsonSafely, toNumberOrUndefined } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
@@ -25,13 +24,6 @@ import { formatPrice } from '../price';
 const log = createLogger('shared/extractors/tiktok');
 
 type RawObject = Record<string, unknown>;
-
-function toNumberOrUndefined(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === 'number') return value;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function readModernRouterData(doc?: Document): RawObject {
   if (!doc) {
@@ -356,10 +348,9 @@ function convertProduct(raw: RawObject, url: string): Product {
 export function extractTiktokProduct(url: string, doc: Document): CreateProductPayload {
   const data = readModernRouterData(doc);
   const productModel = getProductModel(data);
-  const platform: PlatformCode = 'tiktok';
 
   return {
-    platform,
+    platform: 'tiktok',
     source_url: url,
     source_product_id: toStringOrUndefined(productModel.product_id ?? productModel.id),
     product: convertProduct(productModel, url),

@@ -1,17 +1,8 @@
+import fc from 'fast-check';
 import { describe, it, expect, vi } from 'vitest';
 import { extractMyShopageProduct } from '@/shared/extractors/myshopage';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const productPayload = String.raw`window.__NUXT__=(function(a,b){return {layout:"default",data:[{detailComponentName:"detail",info:{productId:a,description:"<p>Test <img src=\"//cdn.myshopage.com/desc.jpg\" data-src=\"https:\u002F\u002Fcdn.myshopage.com\u002Fdesc-2.jpg\"></p>",mobileDescription:null,marketPrice:39.99,maxPrice:34.99,minPrice:19.99,name:b,subName:null,status:"ONSELL",options:[{position:1,name:"QTY",values:["1 pc","2 pcs"]}],metaTitle:b,handle:"demo-product",file:{url:"https:\u002F\u002Fcdn.myshopage.com\u002F1.jpg",ext:"jpg"},imgCollection:{items:[{itemId:"img-2",link:"https:\u002F\u002Fcdn.myshopage.com\u002F2.jpg",sortOrder:1,title:"second",file:{url:"https:\u002F\u002Fcdn.myshopage.com\u002F2.jpg",ext:"jpg"}},{itemId:"img-1",link:"https:\u002F\u002Fcdn.myshopage.com\u002F1.jpg",sortOrder:0,title:"main",file:{url:"https:\u002F\u002Fcdn.myshopage.com\u002F1.jpg",ext:"jpg"}}]},brand:{name:"DemoBrand"},categories:[{name:"Home"}],tags:[{name:"smart home"}],combines:[{combineId:"v1",title:"1 pc",option1:"1 pc",option2:null,option3:null,price:19.99,marketPrice:39.99,sku:"SKU-1",weight:0,status:"ACTIVE",collItemId:"img-1",images:[{url:"https:\u002F\u002Fcdn.myshopage.com\u002F1.jpg"}]},{combineId:"v2",title:"2 pcs",option1:"2 pcs",option2:null,option3:null,price:29.99,marketPrice:null,sku:"",weight:120,status:"ACTIVE",collItemId:"img-2",images:[]},{combineId:"v3",title:"3 pcs",option1:"3 pcs",price:34.99,marketPrice:69.99,sku:"SKU-3",status:"INACTIVE",collItemId:"img-1",images:[]}],price:19.99}}]}}( "1154136723191332866", "Tragbarer Luftbefeuchter" ));`;
 
@@ -160,6 +151,26 @@ describe('extractMyShopageProduct', () => {
 
     expect(() => extractMyShopageProduct('https://example.com/products/test', doc)).toThrow(
       '页面 __NUXT__ 中未找到商品数据'
+    );
+  });
+
+  it('uses Nuxt function argument values for shorthand product fields', () => {
+    fc.assert(
+      fc.property(fc.uuid(), fc.nat(), (id, n) => {
+        const title = 'Product ' + n;
+        const script =
+          'window.__NUXT__=(function(productId,name){return {data:[{info:{productId,name,price:1}}]}}(' +
+          JSON.stringify(id) +
+          ',' +
+          JSON.stringify(title) +
+          '));';
+        const result = extractMyShopageProduct(
+          'https://store.example/products/test',
+          createDocWithPayload(script)
+        );
+        expect(result.source_product_id).toBe(id);
+        expect(result.product.title).toBe(title);
+      })
     );
   });
 });

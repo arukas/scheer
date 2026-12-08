@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { onMessage, sendMessage } from '@/shared/messaging';
 import { DEFAULT_CONFIG } from '@/shared/schema';
@@ -101,5 +102,24 @@ describe('message request/response contract', () => {
     listeners[0]({ type: 'PING' }, {}, response);
     await vi.waitFor(() => expect(response).toHaveBeenCalledOnce());
     expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('R10: sync and async failures produce one reply with the original error', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.string(), fc.boolean(), async (message, asynchronous) => {
+        listeners = [];
+        const failure = Object.assign(new Error(message), { code: 'TEST' });
+        const handler = vi.fn(() => {
+          if (asynchronous) return Promise.reject(failure);
+          throw failure;
+        });
+        onMessage({ PING: handler });
+        const reply = vi.fn();
+        expect(listeners[0]({ type: 'PING' }, {}, reply)).toBe(true);
+        await Promise.resolve();
+        expect(reply.mock.calls).toEqual([[{ success: false, error: message, code: 'TEST' }]]);
+        expect(handler).toHaveBeenCalledOnce();
+      })
+    );
   });
 });

@@ -1,4 +1,5 @@
 {
+  "sourcePageChanged": { "message": "采集期间商品页面已切换，请在当前页面重新采集。" },
   "extensionName": { "message": "Scheer 商品助手" },
   "extensionDescription": {
     "message": "在商品页整理可见商品信息，并发送到你配置的后端服务。"

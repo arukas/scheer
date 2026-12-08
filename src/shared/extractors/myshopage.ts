@@ -8,16 +8,16 @@
  * eval / new Function。
  */
 
-import { toStringOrUndefined, normalizeSrc } from './helpers';
+import { toStringOrUndefined, normalizeSrc, scanBalanced } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
   ProductVariant,
   VariantOption,
 } from '../schema';
+import { isPlainObject } from '../config';
 import { extractHandle } from '../platform';
 import { createLogger } from '../logger';
 import { formatPrice, formatCompareAtPrice } from '../price';
@@ -27,10 +27,6 @@ const log = createLogger('shared/extractors/myshopage');
 const PAYLOAD_MARKER = 'window.__NUXT__';
 
 type RawObject = Record<string, unknown>;
-
-function isRawObject(value: unknown): value is RawObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function toNumberOrUndefined(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
@@ -62,10 +58,6 @@ class LiteralParser {
     private readonly resolve?: (name: string) => unknown
   ) {
     this.index = start;
-  }
-
-  atEnd(): boolean {
-    return this.index >= this.text.length;
   }
 
   peek(): string {
@@ -217,7 +209,7 @@ class LiteralParser {
 
   parseObject(): RawObject {
     this.expect('{');
-    const object: RawObject = {};
+    const object: RawObject = Object.create(null);
 
     for (;;) {
       this.skipWhitespace();
@@ -242,7 +234,7 @@ class LiteralParser {
         object[key] = this.parseValue();
       } else {
         // ES6 简写属性
-        object[key] = key;
+        object[key] = this.resolve?.(key);
       }
 
       this.skipWhitespace();
@@ -289,41 +281,6 @@ class LiteralParser {
   }
 }
 
-/** 从 start 处的 `{` 找到配对的 `}`，跳过字符串内容 */
-function findMatchingBrace(text: string, start: number): number {
-  let depth = 0;
-  let index = start;
-
-  while (index < text.length) {
-    const char = text[index];
-
-    if (char === '"' || char === "'" || char === '`') {
-      const quote = char;
-      index++;
-      while (index < text.length) {
-        if (text[index] === '\\') {
-          index += 2;
-          continue;
-        }
-        if (text[index] === quote) break;
-        index++;
-      }
-      index++;
-      continue;
-    }
-
-    if (char === '{') {
-      depth++;
-    } else if (char === '}') {
-      depth--;
-      if (depth === 0) return index;
-    }
-    index++;
-  }
-
-  return -1;
-}
-
 /** 解析 `window.__NUXT__=(function(a,b,…){…}(…))` 的返回值 */
 function parseNuxtPayload(scriptText: string): RawObject {
   const markerAt = scriptText.indexOf(PAYLOAD_MARKER);
@@ -361,10 +318,10 @@ function parseNuxtPayload(scriptText: string): RawObject {
   const returnMatch = /return\s*\{/.exec(code.slice(bodyStart));
   if (!returnMatch) throw new Error('页面 __NUXT__ 中未找到 return 对象');
   const objectStart = bodyStart + returnMatch.index + returnMatch[0].length - 1;
-  const objectEnd = findMatchingBrace(code, objectStart);
-  if (objectEnd < 0) throw new Error('页面 __NUXT__ return 对象括号不匹配');
+  const objectText = scanBalanced(code, objectStart);
+  if (!objectText) throw new Error('页面 __NUXT__ return 对象括号不匹配');
 
-  const argsParser = new LiteralParser(code, objectEnd + 1);
+  const argsParser = new LiteralParser(code, objectStart + objectText.length);
   argsParser.expect('}');
   argsParser.expect('(');
   const args: unknown[] = [];
@@ -395,7 +352,7 @@ function parseNuxtPayload(scriptText: string): RawObject {
   const variables = new Map<string, unknown>();
   params.forEach((name, index) => variables.set(name, args[index]));
 
-  return new LiteralParser(code, objectStart, (name) => variables.get(name)).parseObject();
+  return new LiteralParser(objectText, 0, (name) => variables.get(name)).parseObject();
 }
 
 function readNuxtPayload(doc?: Document): RawObject {
@@ -413,9 +370,9 @@ function findProductInfo(payload: RawObject): RawObject {
   const data = payload.data;
   if (Array.isArray(data)) {
     for (const entry of data) {
-      if (!isRawObject(entry)) continue;
+      if (!isPlainObject(entry)) continue;
       const info = entry.info;
-      if (isRawObject(info) && (info.productId != null || toTrimmedString(info.name))) {
+      if (isPlainObject(info) && (info.productId != null || toTrimmedString(info.name))) {
         return info;
       }
     }
@@ -432,11 +389,11 @@ function convertOptions(rawOptions: unknown): ProductOption[] {
   if (!Array.isArray(rawOptions)) return [];
 
   return rawOptions.map((item, index) => {
-    const option = isRawObject(item) ? item : {};
+    const option = isPlainObject(item) ? item : {};
     const values = Array.isArray(option.values)
       ? option.values
           .map((value) =>
-            isRawObject(value)
+            isPlainObject(value)
               ? toTrimmedString(value.name ?? value.title ?? value.value)
               : toTrimmedString(value)
           )
@@ -470,12 +427,12 @@ interface ImageRefs {
 
 function convertImages(info: RawObject): { images: ProductImage[]; refs: ImageRefs } {
   const refs: ImageRefs = { byItemId: new Map(), byUrl: new Map() };
-  const collection = isRawObject(info.imgCollection) ? info.imgCollection : {};
+  const collection = isPlainObject(info.imgCollection) ? info.imgCollection : {};
   const items = Array.isArray(collection.items) ? collection.items : [];
 
   const sorted = items
     .map((item, index) => ({ item, index }))
-    .filter((entry): entry is { item: RawObject; index: number } => isRawObject(entry.item))
+    .filter((entry): entry is { item: RawObject; index: number } => isPlainObject(entry.item))
     .sort((a, b) => {
       const sortA = toNumberOrUndefined(a.item.sortOrder) ?? a.index;
       const sortB = toNumberOrUndefined(b.item.sortOrder) ?? b.index;
@@ -485,7 +442,7 @@ function convertImages(info: RawObject): { images: ProductImage[]; refs: ImageRe
   const images: ProductImage[] = [];
 
   for (const { item } of sorted) {
-    const file = isRawObject(item.file) ? item.file : undefined;
+    const file = isPlainObject(item.file) ? item.file : undefined;
     const src = toTrimmedString(file?.url) ?? toTrimmedString(item.link);
     if (!src) continue;
 
@@ -501,7 +458,7 @@ function convertImages(info: RawObject): { images: ProductImage[]; refs: ImageRe
     refs.byUrl.set(normalizeSrc(src), sourceId);
   }
 
-  if (images.length === 0 && isRawObject(info.file)) {
+  if (images.length === 0 && isPlainObject(info.file)) {
     const src = toTrimmedString(info.file.url);
     if (src) {
       images.push({
@@ -522,8 +479,8 @@ function resolveVariantImageId(combine: RawObject, refs: ImageRefs): string | un
 
   const images = Array.isArray(combine.images) ? combine.images : [];
   for (const item of images) {
-    if (!isRawObject(item)) continue;
-    const file = isRawObject(item.file) ? item.file : undefined;
+    if (!isPlainObject(item)) continue;
+    const file = isPlainObject(item.file) ? item.file : undefined;
     const src = toTrimmedString(file?.url) ?? toTrimmedString(item.url);
     if (!src) continue;
     const matched = refs.byUrl.get(normalizeSrc(src));
@@ -563,7 +520,7 @@ function convertVariants(
   options: ProductOption[],
   refs: ImageRefs
 ): ProductVariant[] {
-  const combines = Array.isArray(info.combines) ? info.combines.filter(isRawObject) : [];
+  const combines = Array.isArray(info.combines) ? info.combines.filter(isPlainObject) : [];
   const active = combines.filter((combine) => {
     const status = toTrimmedString(combine.status);
     return !status || status === 'ACTIVE';
@@ -598,14 +555,14 @@ function convertTags(rawTags: unknown): string[] | undefined {
   if (!Array.isArray(rawTags)) return undefined;
 
   const tags = rawTags
-    .map((tag) => (isRawObject(tag) ? toTrimmedString(tag.name) : toTrimmedString(tag)))
+    .map((tag) => (isPlainObject(tag) ? toTrimmedString(tag.name) : toTrimmedString(tag)))
     .filter((tag): tag is string => tag !== undefined);
 
   return tags.length > 0 ? tags : undefined;
 }
 
 function convertVendor(brand: unknown): string | undefined {
-  if (isRawObject(brand)) return toTrimmedString(brand.name);
+  if (isPlainObject(brand)) return toTrimmedString(brand.name);
   return toTrimmedString(brand);
 }
 
@@ -613,7 +570,9 @@ function convertProductType(categories: unknown): string | undefined {
   if (!Array.isArray(categories)) return undefined;
 
   for (const category of categories) {
-    const name = isRawObject(category) ? toTrimmedString(category.name) : toTrimmedString(category);
+    const name = isPlainObject(category)
+      ? toTrimmedString(category.name)
+      : toTrimmedString(category);
     if (name) return name;
   }
   return undefined;
@@ -679,12 +638,11 @@ function convertProduct(info: RawObject, doc: Document | undefined, url: string)
 export function extractMyShopageProduct(url: string, doc: Document): CreateProductPayload {
   const payload = readNuxtPayload(doc);
   const info = findProductInfo(payload);
-  const platform: PlatformCode = 'myshopage';
 
   log.debug('从 window.__NUXT__ 读取到商品数据', { productId: info.productId });
 
   return {
-    platform,
+    platform: 'myshopage',
     source_url: url,
     source_product_id: toTrimmedString(info.productId),
     product: convertProduct(info, doc, url),

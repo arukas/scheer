@@ -1,34 +1,8 @@
+import { createFetchResponse } from './fetch-response';
 import { describe, it, expect, vi, type Mock, beforeEach } from 'vitest';
 import { extractXshoppyProduct } from '@/shared/extractors/xshoppy';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
-
-function createFetchResponse(overrides: {
-  ok: boolean;
-  status?: number;
-  text: string;
-  contentType?: string | null;
-}) {
-  return {
-    ok: overrides.ok,
-    status: overrides.status ?? (overrides.ok ? 200 : 500),
-    statusText: overrides.ok ? 'OK' : 'Internal Server Error',
-    text: async () => overrides.text,
-    headers: {
-      get: () => overrides.contentType ?? null,
-    },
-  };
-}
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 function createDoc(productId?: string): Document {
   const doc = document.implementation.createHTMLDocument('XShopPy Product');

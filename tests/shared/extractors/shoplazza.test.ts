@@ -1,34 +1,9 @@
+import { createFetchResponse } from './fetch-response';
+import fc from 'fast-check';
 import { describe, it, expect, vi, type Mock, beforeEach } from 'vitest';
 import { extractShoplazzaProduct } from '@/shared/extractors/shoplazza';
 
-vi.mock('@/shared/storage', () => ({
-  getDebugLogs: () =>
-    Promise.resolve({
-      enabled: false,
-      persist: false,
-      maxEntries: 500,
-      level: 'info',
-      entries: [],
-    }),
-  appendDebugLog: () => Promise.resolve(),
-}));
-
-function createFetchResponse(overrides: {
-  ok: boolean;
-  status?: number;
-  text: string;
-  contentType?: string | null;
-}) {
-  return {
-    ok: overrides.ok,
-    status: overrides.status ?? (overrides.ok ? 200 : 500),
-    statusText: overrides.ok ? 'OK' : 'Internal Server Error',
-    text: async () => overrides.text,
-    headers: {
-      get: () => overrides.contentType ?? null,
-    },
-  };
-}
+vi.mock('@/shared/storage', () => import('./storage.mock'));
 
 const PRODUCT_ID = 'f8259edf-b3c2-420c-b445-377bfccc8b23';
 
@@ -161,5 +136,56 @@ describe('extractShoplazzaProduct', () => {
     await expect(
       extractShoplazzaProduct('https://example.com/products/lachry', doc)
     ).rejects.toThrow('未返回商品数据');
+  });
+
+  it('uses the named product list independently of sibling array order', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom('products', 'list'),
+        fc.boolean(),
+        fc.string(),
+        async (key, first, label) => {
+          const products = { [key]: sampleResponse.data.products };
+          const meta = { badges: [{ label }] };
+          const data = first ? { ...meta, ...products } : { ...products, ...meta };
+          fetchMock.mockResolvedValueOnce(
+            createFetchResponse({ ok: true, text: JSON.stringify({ data }) })
+          );
+          const { product } = await extractShoplazzaProduct(
+            'https://shop.example/products/lachry',
+            createDocWithProductJson(PRODUCT_ID)
+          );
+          expect(product.title).toBe(sampleResponse.data.products[0].title);
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
+
+  it('selects the requested ID across response wrappers and rejects unrelated products', async () => {
+    const doc = createDocWithProductJson(PRODUCT_ID);
+    const url = 'https://shop.example/products/lachry';
+    await fc.assert(
+      fc.asyncProperty(
+        fc.nat(),
+        fc.constantFrom('products', 'list', 'items'),
+        fc.boolean(),
+        async (otherId, key, before) => {
+          const other = { id: otherId, title: 'Other' };
+          const match = sampleResponse.data.products[0];
+          for (const include of [true, false]) {
+            const items = include ? (before ? [other, match] : [match, other]) : [other];
+            const data = { badges: [{ label: 'new' }], [key]: items };
+            fetchMock.mockResolvedValueOnce(
+              createFetchResponse({ ok: true, text: JSON.stringify({ data }) })
+            );
+            const pending = extractShoplazzaProduct(url, doc);
+            if (include) expect((await pending).source_product_id).toBe(PRODUCT_ID);
+            else await expect(pending).rejects.toThrow(/未返回商品数据/);
+          }
+        }
+      ),
+      { numRuns: 24 }
+    );
   });
 });

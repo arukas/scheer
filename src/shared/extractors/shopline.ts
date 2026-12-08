@@ -4,21 +4,17 @@
  * 请求 `/api/product/products.json?handle=<handle>`，失败时由调用方回退到 JSON-LD。
  */
 
-import { toStringOrUndefined, normalizeSrc } from './helpers';
+import { toStringOrUndefined, normalizeSrc, convertTags, buildVariantOptions } from './helpers';
 import type {
   CreateProductPayload,
-  PlatformCode,
   Product,
   ProductImage,
   ProductOption,
   ProductVariant,
-  VariantOption,
 } from '../schema';
 import { extractHandle } from '../platform';
-import { fetchJson } from '../fetch';
+import { fetchProductJson } from '../fetch';
 import { formatCompareAtPrice } from '../price';
-
-const API_TIMEOUT_MS = 10000;
 
 type RawObject = Record<string, unknown>;
 
@@ -31,27 +27,9 @@ async function fetchShoplineProduct(url: string): Promise<unknown> {
   const apiUrl = new URL('/api/product/products.json', url);
   apiUrl.searchParams.set('handle', handle);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  try {
-    return await fetchJson(apiUrl.toString(), {
-      signal: controller.signal,
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function convertTags(tags: unknown): string[] | undefined {
-  if (Array.isArray(tags)) return tags.map(String);
-  if (typeof tags === 'string') {
-    const trimmed = tags.trim();
-    return trimmed ? trimmed.split(',').map((t) => t.trim()) : [];
-  }
-  return undefined;
+  return fetchProductJson(apiUrl.toString(), {
+    headers: { Accept: 'application/json' },
+  });
 }
 
 function convertPrice(value: unknown): string {
@@ -122,28 +100,6 @@ function gramsFromWeight(weight: unknown, unit: unknown): number {
   return 0;
 }
 
-function buildVariantOptions(v: RawObject, productOptions: ProductOption[]): VariantOption[] {
-  const rawKeys = ['option1', 'option2', 'option3'] as const;
-
-  if (productOptions.length > 0) {
-    return productOptions.map((opt, idx) => {
-      const rawValue = v[rawKeys[idx]] as unknown;
-      return {
-        name: opt.name,
-        value: toStringOrUndefined(rawValue) ?? '',
-      };
-    });
-  }
-
-  return rawKeys
-    .map((key, idx) => {
-      const value = toStringOrUndefined(v[key]);
-      if (value == null) return null;
-      return { name: `Option ${idx + 1}`, value };
-    })
-    .filter((item): item is VariantOption => item !== null);
-}
-
 function convertVariants(variants: RawObject[], productOptions: ProductOption[]): ProductVariant[] {
   if (!Array.isArray(variants)) return [];
 
@@ -202,10 +158,9 @@ export async function extractShoplineProduct(url: string): Promise<CreateProduct
   }
 
   const rawProduct = products[0];
-  const platform: PlatformCode = 'shopline';
 
   return {
-    platform,
+    platform: 'shopline',
     source_url: url,
     source_product_id: rawProduct.id != null ? String(rawProduct.id) : undefined,
     product: convertProduct(rawProduct, url),

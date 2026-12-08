@@ -1,4 +1,7 @@
 {
+  "sourcePageChanged": {
+    "message": "La página del producto cambió durante la extracción. Vuelve a intentarlo en la página actual."
+  },
   "extensionName": { "message": "Asistente de productos Scheer" },
   "extensionDescription": {
     "message": "Recopila información visible del producto y envíala al servicio backend configurado."
