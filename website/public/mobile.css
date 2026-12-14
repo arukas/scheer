@@ -1,0 +1,11 @@
+.container {
+  width: min(calc(100% - 28px), var(--max));
+}
+
+.nav-inner {
+  min-height: 62px;
+}
+
+.language-select {
+  max-width: 104px;
+}

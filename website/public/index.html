@@ -9,24 +9,15 @@
     />
     <meta name="theme-color" content="#0b1110" />
     <title>Scheer — 商品数据，直接到你的后端</title>
+    <link rel="stylesheet" href="./shared.css" />
+    <link rel="stylesheet" href="./mobile.css" media="(max-width: 620px)" />
     <style>
       :root {
-        color-scheme: dark;
-        --bg: #0b1110;
-        --surface: #111a18;
         --surface-2: #16221f;
-        --line: #263733;
-        --text: #f1f6f2;
-        --muted: #9dafaa;
-        --green: #8ff0b5;
         --green-strong: #5cdb91;
         --orange: #ffb36b;
         --max: 1160px;
         --radius: 20px;
-      }
-
-      * {
-        box-sizing: border-box;
       }
 
       html {
@@ -34,34 +25,15 @@
       }
 
       body {
-        margin: 0;
         background:
           radial-gradient(circle at 82% 2%, rgb(92 219 145 / 12%), transparent 28rem),
           radial-gradient(circle at 10% 30%, rgb(255 179 107 / 7%), transparent 24rem), var(--bg);
-        color: var(--text);
-        font-family:
-          Inter,
-          ui-sans-serif,
-          -apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',
-          sans-serif;
         line-height: 1.65;
-      }
-
-      a {
-        color: inherit;
-        text-decoration: none;
       }
 
       button,
       a {
         -webkit-tap-highlight-color: transparent;
-      }
-
-      :focus-visible {
-        outline: 3px solid var(--green);
-        outline-offset: 3px;
       }
 
       .skip-link {
@@ -80,11 +52,6 @@
         transform: translateY(0);
       }
 
-      .container {
-        width: min(calc(100% - 40px), var(--max));
-        margin-inline: auto;
-      }
-
       .nav {
         position: sticky;
         z-index: 20;
@@ -95,34 +62,11 @@
       }
 
       .nav-inner {
-        display: flex;
-        min-height: 72px;
-        align-items: center;
-        justify-content: space-between;
         gap: 28px;
       }
 
       .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 11px;
-        font-size: 18px;
-        font-weight: 760;
         letter-spacing: -0.02em;
-      }
-
-      .mark {
-        display: grid;
-        width: 34px;
-        height: 34px;
-        place-items: center;
-        border: 1px solid rgb(143 240 181 / 35%);
-        border-radius: 10px;
-        background: rgb(143 240 181 / 10%);
-        color: var(--green);
-        font:
-          800 17px/1 ui-monospace,
-          monospace;
       }
 
       .nav-links {
@@ -144,15 +88,6 @@
         color: var(--text);
       }
 
-      .language-select {
-        padding: 7px 9px;
-        border: 1px solid var(--line);
-        border-radius: 9px;
-        background: var(--surface);
-        color: var(--text);
-        font: inherit;
-      }
-
       .hero {
         display: grid;
         min-height: 680px;
@@ -163,27 +98,12 @@
       }
 
       .eyebrow {
-        display: inline-flex;
-        align-items: center;
-        gap: 9px;
         margin-bottom: 24px;
-        color: var(--green);
         font:
           700 13px/1.2 ui-monospace,
           SFMono-Regular,
           Menlo,
           monospace;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-
-      .eyebrow::before {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--green);
-        box-shadow: 0 0 16px var(--green);
-        content: '';
       }
 
       h1,
@@ -767,15 +687,6 @@
 
       footer {
         padding: 26px 0 38px;
-        border-top: 1px solid var(--line);
-        color: var(--muted);
-        font-size: 13px;
-      }
-
-      .footer-inner {
-        display: flex;
-        justify-content: space-between;
-        gap: 20px;
       }
 
       @media (max-width: 900px) {
@@ -823,20 +734,8 @@
       }
 
       @media (max-width: 620px) {
-        .container {
-          width: min(calc(100% - 28px), var(--max));
-        }
-
-        .nav-inner {
-          min-height: 62px;
-        }
-
         .nav-links {
           gap: 8px;
-        }
-
-        .language-select {
-          max-width: 104px;
         }
 
         .hero {
