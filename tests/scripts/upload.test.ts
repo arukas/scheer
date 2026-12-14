@@ -190,4 +190,23 @@ describe('artifact upload', () => {
       { numRuns: 32 }
     );
   });
+
+  it('R15: corrupt ZIP payload bytes fail CRC before opening an upload client', async () => {
+    const { zipPath } = await artifact();
+    const original = await readFile(zipPath);
+    const body = Buffer.from('console.log("current-build")');
+    const offset = original.indexOf(body);
+    expect(offset).toBeGreaterThan(0);
+    await fc.assert(
+      fc.asyncProperty(fc.nat(body.length - 1), fc.nat(7), async (index, bit) => {
+        const corrupted = Buffer.from(original);
+        corrupted[offset + index] ^= 1 << bit;
+        await writeFile(zipPath, corrupted);
+        await expect(uploadArtifacts(zipPath, undefined, config)).rejects.toThrow(/CRC/i);
+        expect(mocks.client).not.toHaveBeenCalled();
+        expect(mocks.send).not.toHaveBeenCalled();
+      }),
+      { numRuns: 20 }
+    );
+  });
 });

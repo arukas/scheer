@@ -9,7 +9,7 @@
  * 参考：docs/design.md §2.4 / §7.2
  */
 
-import { toStringOrUndefined, parseJsonSafely, toNumberOrUndefined } from './helpers';
+import { toStringOrUndefined, parseJsonSafely, toNumberOrUndefined, buildProduct } from './helpers';
 import type {
   CreateProductPayload,
   Product,
@@ -327,22 +327,14 @@ function convertProduct(raw: RawObject, url: string): Product {
     ];
   }
 
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
-
-  return {
+  return buildProduct(options, variants, images, {
     title: String(raw.name ?? ''),
     handle: extractHandle(url, String(raw.name ?? '')),
     description_html: buildDescriptionHtml(raw),
     vendor: undefined,
     product_type: undefined,
     tags: undefined,
-    options,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export function extractTiktokProduct(url: string, doc: Document): CreateProductPayload {

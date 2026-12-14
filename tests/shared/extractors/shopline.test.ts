@@ -121,21 +121,35 @@ describe('extractShoplineProduct', () => {
     const cents = fc.nat(99999999);
     const decimal = (n: number) => Math.floor(n / 100) + '.' + String(n % 100).padStart(2, '0');
     await fc.assert(
-      fc.asyncProperty(cents, cents, fc.boolean(), async (sale, compare, asText) => {
-        const sample = structuredClone(sampleResponse);
-        Object.assign(sample.products[0].variants[0], {
-          price: asText ? String(sale) : sale,
-          compare_at_price: asText ? String(compare) : compare,
-        });
-        fetchMock.mockResolvedValueOnce(
-          createFetchResponse({ ok: true, text: JSON.stringify(sample) })
-        );
-        const { product } = await extractShoplineProduct('https://shop.example/products/test');
-        expect(product.variants[0]).toMatchObject({
-          price: decimal(sale),
-          compare_at_price: decimal(Math.max(sale, compare)),
-        });
-      })
+      fc.asyncProperty(
+        cents,
+        fc.option(cents, { nil: undefined }),
+        fc.boolean(),
+        async (sale, compare, asText) => {
+          const sample = structuredClone(sampleResponse);
+          Object.assign(sample.products[0].variants[0], {
+            price: asText ? String(sale) : sale,
+            compare_at_price: asText && compare !== undefined ? String(compare) : compare,
+          });
+          fetchMock.mockResolvedValueOnce(
+            createFetchResponse({ ok: true, text: JSON.stringify(sample) })
+          );
+          const { product } = await extractShoplineProduct('https://shop.example/products/test');
+          expect(product.variants[0]).toMatchObject({
+            price: decimal(sale),
+            compare_at_price: decimal(Math.max(sale, compare ?? sale)),
+          });
+        }
+      ),
+      {
+        examples: [
+          [1999, undefined, false],
+          [1999, 999, true],
+          [0, 1, false],
+          [1, 0, true],
+          [1, 1, false],
+        ],
+      }
     );
   });
 });

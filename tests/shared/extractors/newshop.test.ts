@@ -178,7 +178,13 @@ describe('extractNewshopProduct', () => {
   it('R06: position ties keep source order and variant values stay attached to their dimension', async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.option(fc.integer({ min: 0, max: 4 })), { minLength: 1, maxLength: 8 }),
+        fc.array(
+          fc.oneof(
+            fc.integer({ min: 0, max: 4 }),
+            fc.constantFrom('0', ' 1 ', '2', null, '', false, -1, 0.5, 'bad')
+          ),
+          { minLength: 1, maxLength: 8 }
+        ),
         async (positions) => {
           const attrs = positions.map((position, i) => ({
             name: 'Axis' + i,
@@ -201,8 +207,16 @@ describe('extractNewshopProduct', () => {
             })
           );
           const { product } = await extractNewshopProduct('https://shop.example/products/test');
-          const expected = [0, 1, 2, 3, 4, null].flatMap((rank) =>
-            attrs.filter((a) => a.position === rank)
+          const buckets: unknown[][] = [
+            [0, '0'],
+            [1, ' 1 '],
+            [2, '2'],
+            [3],
+            [4],
+            [null, '', false, -1, 0.5, 'bad'],
+          ];
+          const expected = buckets.flatMap((group) =>
+            attrs.filter((a) => group.includes(a.position))
           );
           expect(product.options?.map((o) => [o.position, o.name])).toEqual(
             expected.map((a, i) => [i + 1, a.name])
@@ -211,7 +225,8 @@ describe('extractNewshopProduct', () => {
             expected.map((a) => ({ name: a.name, value: a.value[0] }))
           );
         }
-      )
+      ),
+      { examples: [[[0, 0]], [[0, 1]], [[' 1 ', null, '0', -1]]] }
     );
   });
 });

@@ -777,4 +777,176 @@ describe('background request boundaries', () => {
     });
     expect(executeScript).not.toHaveBeenCalled();
   });
+
+  it('R09: only the first terminal action consumes a preview, even with stale replays', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uuid(),
+        fc.array(fc.boolean(), { minLength: 2, maxLength: 9 }),
+        async (secret, confirmations) => {
+          values['local:config'] = structuredClone(storedConfig);
+          expect(await propose({ server: { secret } })).toEqual({ success: true });
+          const gen = generation();
+          const { fingerprint } = (await importAction('GET_IMPORT_PREVIEW', gen)) as {
+            fingerprint: string;
+          };
+          const actions = confirmations.map((confirm) =>
+            importAction(
+              confirm ? 'CONFIRM_CONFIG_IMPORT' : 'CANCEL_CONFIG_IMPORT',
+              gen,
+              confirm ? { fingerprint } : {}
+            )
+          );
+          const [winner, ...rest] = await Promise.all(actions);
+          expect(winner).toEqual(confirmations[0] ? { status: 'saved' } : { success: true });
+          for (const reply of rest)
+            expect(reply).toMatchObject({ success: false, code: 'REQUEST_EXPIRED' });
+          expect(values[pendingKey]).toBeUndefined();
+          expect(values['local:config']).toMatchObject({
+            server: { secret: confirmations[0] ? secret : storedConfig.server.secret },
+          });
+          await propose();
+          const next = generation();
+          expect(next).not.toBe(gen);
+          const replay = await Promise.all([
+            importAction('CONFIRM_CONFIG_IMPORT', gen, { fingerprint }),
+            importAction('CANCEL_CONFIG_IMPORT', gen),
+          ]);
+          for (const reply of replay) expect(reply).toMatchObject({ success: false });
+          expect(generation()).toBe(next);
+          await importAction('CANCEL_CONFIG_IMPORT', next);
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
+
+  it('R03/R08: scheduled remote completions preserve IDs, warnings and history cardinality', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.array(fc.boolean(), { minLength: 2, maxLength: 7 }),
+        fc.boolean(),
+        async (scheduler, outcomes, broken) => {
+          values['local:history'] = [];
+          fail.history = broken;
+          const network = vi.mocked(fetch).mockClear();
+          let ready!: () => void;
+          const started = new Promise<void>((resolve) => {
+            ready = resolve;
+          });
+          outcomes.forEach((ok, i) =>
+            network.mockImplementationOnce(() => {
+              const id = 'item-' + i;
+              const response = scheduler.schedule(
+                Promise.resolve(
+                  new Response(
+                    JSON.stringify(ok ? { product_id: id, log_id: 'log-' + i } : { message: id }),
+                    { status: ok ? 200 : 409 }
+                  )
+                ),
+                id
+              );
+              if (i === outcomes.length - 1) ready();
+              return response;
+            })
+          );
+          const replies = Promise.all(outcomes.map(() => request({ type: 'CREATE_PRODUCT' })));
+          await started;
+          await scheduler.waitAll();
+          const results = await replies;
+          expect(network).toHaveBeenCalledTimes(outcomes.length);
+          outcomes.forEach((ok, i) => {
+            const id = 'item-' + i;
+            expect(results[i]).toMatchObject(
+              ok
+                ? { success: true, data: { product_id: id, log_id: 'log-' + i } }
+                : { success: false, error: expect.stringContaining(id) }
+            );
+            expect(Boolean((results[i] as { warning?: string }).warning)).toBe(ok && broken);
+          });
+          const history = values['local:history'] as { status: string; product_id?: string }[];
+          expect(history).toHaveLength(broken ? 0 : outcomes.length);
+          expect(
+            history
+              .filter((h) => h.status === 'success')
+              .map((h) => h.product_id)
+              .sort()
+          ).toEqual(broken ? [] : outcomes.flatMap((ok, i) => (ok ? ['item-' + i] : [])));
+        }
+      ),
+      { numRuns: 24 }
+    );
+  });
+
+  it('R07: only the current refresh commits across scheduled A-B-A completions', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.scheduler(), fc.uuid(), async (scheduler, id) => {
+        const requests: Promise<unknown>[] = [];
+        for (const [index, secret] of [
+          storedConfig.server.secret,
+          id,
+          storedConfig.server.secret,
+        ].entries()) {
+          const save = await request({
+            type: 'SET_CONFIG',
+            payload: { config: { server: { secret } } },
+          });
+          expect(save).toMatchObject({ success: true });
+          let started!: () => void;
+          const ready = new Promise<void>((resolve) => {
+            started = resolve;
+          });
+          vi.mocked(fetch).mockImplementationOnce(() => {
+            const token_expires_at = '203' + index + '-01-01T00:00:00Z';
+            const response = scheduler.schedule(
+              Promise.resolve(new Response(JSON.stringify({ token_expires_at }))),
+              String(index)
+            );
+            started();
+            return response;
+          });
+          requests.push(request({ type: 'REFRESH_TOKEN_STATUS' }));
+          await ready;
+        }
+        expect(
+          await request({ type: 'SET_CONFIG', payload: { config: { ui: { brand_name: id } } } })
+        ).toMatchObject({ success: true });
+        await scheduler.waitAll();
+        const replies = await Promise.all(requests);
+        expect(replies).toMatchObject([{ success: false }, { success: false }, { success: true }]);
+        expect(values['local:token_status']).toEqual((replies[2] as { data: unknown }).data);
+        expect(values['local:token_status']).toMatchObject({
+          expires_at: expect.stringContaining('2032-01-01'),
+        });
+      }),
+      { numRuns: 24 }
+    );
+  });
+
+  it('R01/R07: web messages cannot race a refresh into using page configuration', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.uuid(), fc.boolean(), async (id, first) => {
+        const base = 'https://shop-' + id + '.example';
+        const config = { ...storedConfig, server: { ...storedConfig.server, base, secret: id } };
+        vi.mocked(fetch).mockClear();
+        const writes = ['SET_CONFIG', 'TEST_CONFIG'].map(
+          (type) => () => request({ type, payload: { config } }, base + '/products/item')
+        );
+        const refresh = () => request({ type: 'REFRESH_TOKEN_STATUS' });
+        const results = await Promise.all(
+          (first ? [refresh, ...writes] : [...writes, refresh]).map((run) => run())
+        );
+        expect(results.filter((r) => (r as { success: boolean }).success)).toHaveLength(1);
+        expect(values['local:config']).toEqual(storedConfig);
+        expect(fetch).toHaveBeenCalledOnce();
+        const [target, init] = vi.mocked(fetch).mock.calls[0];
+        expect(new URL(String(target)).origin).toBe(storedConfig.server.base);
+        expect(new Headers(init?.headers).get('authorization')).toBe(
+          'Bearer ' + storedConfig.server.secret
+        );
+      }),
+      { numRuns: 24 }
+    );
+  });
 });

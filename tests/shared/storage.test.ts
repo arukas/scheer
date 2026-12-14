@@ -406,4 +406,47 @@ describe('storage', () => {
       { numRuns: 48 }
     );
   });
+
+  it('R07/R08: queued policy changes and history appends match a serial retention model', async () => {
+    const policy = fc.record({ keep_history_days: fc.nat(5), max_history_items: fc.nat(6) });
+    await fc.assert(
+      fc.asyncProperty(
+        policy,
+        fc.array(fc.oneof(policy, fc.nat(8), fc.nat(8)), { minLength: 3, maxLength: 30 }),
+        async (initial, ops) => {
+          mockValues['local:history'] = [];
+          let current = initial;
+          let model: { id: string; age: number }[] = [];
+          const writes: Promise<unknown>[] = [setConfig({ storage: initial })];
+          for (const [index, op] of ops.entries()) {
+            if (typeof op !== 'number') {
+              current = op;
+              writes.push(setConfig({ storage: op }));
+              continue;
+            }
+            const id = String(index);
+            const date = new Date(Date.now() - (op + 0.5) * 86400000).toISOString();
+            writes.push(
+              appendHistory({
+                id,
+                source_url: 'https://shop.example/products/' + id,
+                platform: 'shopify',
+                status: 'success',
+                created_at: date,
+                updated_at: date,
+              })
+            );
+            model.unshift({ id, age: op });
+            if (current.keep_history_days)
+              model = model.filter((item) => item.age < current.keep_history_days);
+            if (current.max_history_items) model.splice(current.max_history_items);
+          }
+          await Promise.all(writes);
+          expect((await getHistory()).map((item) => item.id)).toEqual(model.map((item) => item.id));
+          expect((await getConfig()).storage).toMatchObject(current);
+        }
+      ),
+      { numRuns: 48 }
+    );
+  });
 });

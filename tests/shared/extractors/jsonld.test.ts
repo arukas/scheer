@@ -129,7 +129,7 @@ describe('JSON-LD single-price boundary', () => {
           }
         }
       ),
-      { numRuns: 36 }
+      { numRuns: 36, examples: [[0, false, false]] }
     );
   });
 });

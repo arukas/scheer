@@ -122,4 +122,38 @@ describe('message request/response contract', () => {
       })
     );
   });
+
+  it('R10: reordered successes and failures settle only their own response channel', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.array(fc.boolean(), { minLength: 2, maxLength: 10 }),
+        async (scheduler, success) => {
+          listeners = [];
+          let next = 0;
+          onMessage({
+            PING: () => {
+              const index = next++;
+              return scheduler.schedule(Promise.resolve(index)).then((i) => {
+                if (!success[i]) throw new Error('failure-' + i);
+                return { ok: true as const };
+              });
+            },
+          });
+          const callbacks = success.map(() => vi.fn());
+          for (const reply of callbacks)
+            expect(listeners[0]({ type: 'PING' }, {}, reply)).toBe(true);
+          await scheduler.waitAll();
+          expect(next).toBe(success.length);
+          callbacks.forEach((reply, i) => {
+            expect(reply).toHaveBeenCalledOnce();
+            expect(reply).toHaveBeenCalledWith(
+              success[i] ? { ok: true } : { success: false, error: 'failure-' + i }
+            );
+          });
+        }
+      ),
+      { numRuns: 32 }
+    );
+  });
 });

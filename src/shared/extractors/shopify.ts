@@ -4,7 +4,13 @@
  * 通过 `/products/<handle>.json` 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, normalizeSrc, convertTags, buildVariantOptions } from './helpers';
+import {
+  toStringOrUndefined,
+  normalizeSrc,
+  convertTags,
+  buildVariantOptions,
+  imageIdLookup,
+} from './helpers';
 import type {
   CreateProductPayload,
   Product,
@@ -54,11 +60,10 @@ function convertVariants(
   productOptions: ProductOption[]
 ): ProductVariant[] {
   if (!Array.isArray(variants)) return [];
+  const resolveImageId = imageIdLookup(images);
   return variants.map((v, idx) => {
     const sku = toStringOrUndefined(v.sku);
-    const imageId = v.image_id != null ? String(v.image_id) : undefined;
-    const sourceImageId =
-      imageId && images.some((img) => img.source_image_id === imageId) ? imageId : undefined;
+    const sourceImageId = resolveImageId(v.image_id);
 
     return {
       source_variant_id: v.id != null ? String(v.id) : undefined,

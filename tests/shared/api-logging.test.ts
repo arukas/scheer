@@ -171,4 +171,44 @@ describe('API log credential boundaries', () => {
       { numRuns: 24 }
     );
   });
+
+  it('R02: simultaneous failures redact overlapping header values before truncation', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.uuid(), fc.integer({ min: 0, max: 600 }), async (id, padding) => {
+        const short = 'key-' + id;
+        const long = short + '-private-tail';
+        const server = {
+          ...DEFAULT_CONFIG.server,
+          base: 'https://api.example.test',
+          secret: short,
+          headers: { 'X-Other': long },
+        };
+        const message = 'x'.repeat(padding) + ' ' + long + ' ' + short;
+        const network = vi.fn(
+          async () => new Response(JSON.stringify({ message }), { status: 401 })
+        );
+        vi.stubGlobal('fetch', network);
+        const replies = await Promise.allSettled([
+          testBackendConnection(server),
+          submitCreateProduct(payload, server),
+        ]);
+        for (const reply of replies) {
+          expect(reply.status).toBe('rejected');
+          if (reply.status === 'rejected')
+            expect(String(reply.reason)).toContain('<redacted> <redacted>');
+        }
+        expect(network).toHaveBeenCalledTimes(2);
+        const diagnostics =
+          exportDebugLogs(await getDebugLogs()) +
+          JSON.stringify([
+            vi.mocked(console.log).mock.calls,
+            vi.mocked(console.warn).mock.calls,
+            vi.mocked(console.error).mock.calls,
+          ]);
+        expect(diagnostics).not.toContain(short.slice(0, 16));
+        expect(diagnostics).not.toContain('private-tail');
+      }),
+      { numRuns: 20 }
+    );
+  });
 });

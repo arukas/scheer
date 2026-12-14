@@ -1,15 +1,6 @@
-@import '../../src/shared/styles/variables.css';
-
-* {
-  box-sizing: border-box;
-}
+@import '../../src/shared/styles/page.css';
 
 body {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--text-md);
-  color: var(--color-text);
-  background: var(--color-canvas);
   width: 360px;
   min-height: 280px;
 }
@@ -134,33 +125,10 @@ body {
 .popup-btn {
   flex: 1;
   padding: var(--space-md);
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: #fff;
-  font-size: var(--text-md);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.popup-btn:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.popup-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .popup-btn.secondary {
   background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-}
-
-.popup-btn.secondary:hover:not(:disabled) {
-  background: var(--color-border);
 }
 
 .popup-btn.full-width {

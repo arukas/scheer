@@ -9,21 +9,16 @@
 import {
   toStringOrUndefined,
   parseJsonSafely,
-  normalizeSrc,
+  optionValueLookup,
+  convertObjectOptions,
   toNumberOrUndefined,
-  gramsFromWeight,
+  convertProductImages,
+  convertWeightedVariants,
+  buildProduct,
 } from './helpers';
-import type {
-  CreateProductPayload,
-  Product,
-  ProductImage,
-  ProductOption,
-  ProductVariant,
-  VariantOption,
-} from '../schema';
+import type { CreateProductPayload, Product, ProductOption, VariantOption } from '../schema';
 import { extractHandle } from '../platform';
 import { createLogger } from '../logger';
-import { formatPrice, formatCompareAtPrice } from '../price';
 
 const log = createLogger('shared/extractors/shopbase');
 
@@ -79,147 +74,43 @@ function convertTags(tags: unknown): string[] | undefined {
   return undefined;
 }
 
-function convertOptions(options: RawObject[]): ProductOption[] {
-  if (!Array.isArray(options)) return [];
-
-  return options.map((opt, idx) => {
-    const values = Array.isArray(opt.values)
-      ? opt.values
-          .map((v: unknown) =>
-            v && typeof v === 'object' ? toStringOrUndefined((v as RawObject).name) : undefined
-          )
-          .filter((v): v is string => v !== undefined)
-      : [];
-
-    return {
-      name: String(opt.name ?? `Option ${idx + 1}`),
-      position: idx + 1,
-      values,
-    };
-  });
-}
-
-function findOptionValueName(rawOptions: RawObject[], optionIdx: number, valueId: number): string {
-  const rawOpt = rawOptions[optionIdx];
-  if (!rawOpt) return '';
-  const values = Array.isArray(rawOpt.values) ? (rawOpt.values as RawObject[]) : [];
-  const matched = values.find((v) => v && typeof v === 'object' && v.id === valueId);
-  return matched ? String(matched.name ?? '') : '';
-}
-
 function buildVariantOptions(
   variant: RawObject,
   options: ProductOption[],
-  rawOptions: RawObject[]
+  lookups: ReturnType<typeof optionValueLookup>[]
 ): VariantOption[] {
   const optionKeys = ['option1', 'option2', 'option3'] as const;
 
   return options.map((opt, idx) => {
     const valueId = toNumberOrUndefined(variant[optionKeys[idx]]);
-    const value = valueId && valueId > 0 ? findOptionValueName(rawOptions, idx, valueId) : '';
+    const value = valueId && valueId > 0 ? String(lookups[idx](valueId)?.name ?? '') : '';
     return { name: opt.name, value };
-  });
-}
-
-function convertImages(rawImages: unknown[], mainImage: unknown): ProductImage[] {
-  const result: ProductImage[] = [];
-
-  const addImage = (item: unknown, idx: number) => {
-    if (!item || typeof item !== 'object') return;
-    const img = item as RawObject;
-    const src = toStringOrUndefined(img.src ?? img.url ?? img.image);
-    if (!src) return;
-    result.push({
-      source_image_id: img.id != null ? String(img.id) : String(idx + 1),
-      position: idx + 1,
-      src: normalizeSrc(src),
-      alt: toStringOrUndefined(img.alt),
-      type: img.type === 'video' ? ('video' as const) : ('image' as const),
-    });
-  };
-
-  if (Array.isArray(rawImages)) {
-    rawImages.forEach((img, idx) => addImage(img, idx));
-  }
-
-  if (result.length === 0 && mainImage && typeof mainImage === 'object') {
-    addImage(mainImage, 0);
-  }
-
-  return result;
-}
-
-function convertVariants(
-  variants: RawObject[],
-  options: ProductOption[],
-  rawOptions: RawObject[]
-): ProductVariant[] {
-  if (!Array.isArray(variants)) return [];
-
-  return variants.map((v, idx) => {
-    const price = formatPrice(v.price);
-
-    return {
-      source_variant_id: v.id != null ? String(v.id) : undefined,
-      position: idx + 1,
-      title: String(v.title ?? `Variant ${idx + 1}`),
-      price,
-      compare_at_price: formatCompareAtPrice(v.compare_at_price, price),
-      sku: toStringOrUndefined(v.sku),
-      barcode: toStringOrUndefined(v.barcode),
-      options: buildVariantOptions(v, options, rawOptions),
-      grams: gramsFromWeight(v.weight, v.weight_unit),
-      weight: toNumberOrUndefined(v.weight) ?? null,
-      weight_unit: toStringOrUndefined(v.weight_unit) ?? 'g',
-    };
   });
 }
 
 function convertProduct(raw: RawObject, url: string): Product {
   const rawOptions = Array.isArray(raw.options) ? (raw.options as RawObject[]) : [];
-  const options = convertOptions(rawOptions);
-  const images = convertImages((raw.images ?? []) as unknown[], raw.image);
-  let variants = convertVariants((raw.variants ?? []) as RawObject[], options, rawOptions);
-
-  // 无变体时兜底
-  if (variants.length === 0) {
-    const price = formatPrice(raw.price);
-    variants = [
-      {
-        position: 1,
-        title: 'Default Title',
-        price,
-        compare_at_price: formatCompareAtPrice(raw.compare_at_price, price),
-        sku: toStringOrUndefined(raw.sku),
-        barcode: toStringOrUndefined(raw.barcode),
-        options: [{ name: 'Title', value: 'Default Title' }],
-        grams: gramsFromWeight(raw.weight, raw.weight_unit),
-        weight: toNumberOrUndefined(raw.weight) ?? null,
-        weight_unit: toStringOrUndefined(raw.weight_unit) ?? 'g',
-      },
-    ];
-  }
-
-  // 单 variant 且没有有效 option 时，强制 Default Title
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
+  const options = convertObjectOptions(rawOptions, 'name');
+  const images = convertProductImages(raw.images, raw.image);
+  const count = Array.isArray(raw.variants) ? raw.variants.length : 0;
+  const lookups = rawOptions.map((opt) => optionValueLookup(opt.values, 'id', count));
+  const variants = convertWeightedVariants(
+    raw,
+    (v) => buildVariantOptions(v, options, lookups),
+    'g'
+  );
 
   const vendor = toStringOrUndefined(raw.vendor);
   const productType = toStringOrUndefined(raw.product_type);
 
-  return {
+  return buildProduct(options, variants, images, {
     title: String(raw.title ?? raw.name ?? ''),
     handle: toStringOrUndefined(raw.handle) ?? extractHandle(url).handle ?? undefined,
     description_html: toStringOrUndefined(raw.description),
     vendor: vendor || undefined,
     product_type: productType || undefined,
     tags: convertTags(raw.tags),
-    options,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export function extractShopbaseProduct(url: string, doc: Document): CreateProductPayload {

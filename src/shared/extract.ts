@@ -63,6 +63,6 @@ export async function extractProduct(
     case 'myshopage':
       return extractMyShopageProduct(url, doc);
     default:
-      throw new Error(`暂不支持平台：${platform}`);
+      throw new Error(`暂不支持平台：${platform satisfies never}`);
   }
 }

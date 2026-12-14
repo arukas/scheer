@@ -18,6 +18,7 @@ import {
   scanBalanced,
   asObject,
   toNumberOrUndefined,
+  cleanDescriptionHtml,
 } from './helpers';
 import type {
   CreateProductPayload,
@@ -105,33 +106,6 @@ function readContextObject(doc: Document): RawObject {
 // 详情 HTML（itemcdn.tmall.com 二次请求）
 // ============================================================================
 
-/** 清洗详情 HTML：懒加载属性并入 src，协议相对 URL 补 https: */
-function cleanDetailHtml(doc: Document, html: string): string {
-  const container = doc.createElement('div');
-  container.innerHTML = html;
-
-  for (const img of Array.from(container.querySelectorAll('img'))) {
-    const lazy =
-      img.getAttribute('data-src') ??
-      img.getAttribute('data-original') ??
-      img.getAttribute('data-lazy-src');
-    const src = img.getAttribute('src');
-    if (lazy && (!src || src.startsWith('data:'))) {
-      img.setAttribute('src', lazy);
-    }
-    img.removeAttribute('data-src');
-    img.removeAttribute('data-original');
-    img.removeAttribute('data-lazy-src');
-  }
-  for (const el of Array.from(container.querySelectorAll('[src], [href]'))) {
-    for (const attr of ['src', 'href'] as const) {
-      const value = el.getAttribute(attr);
-      if (value?.startsWith('//')) el.setAttribute(attr, `https:${value}`);
-    }
-  }
-  return container.innerHTML;
-}
-
 /** 拉取详情 HTML；失败不阻断整体采集，仅告警并返回 undefined */
 async function fetchDescriptionHtml(
   detailUrl: string | undefined,
@@ -156,7 +130,7 @@ async function fetchDescriptionHtml(
       log.warn('详情响应中未找到 content 字段', { detailUrl });
       return undefined;
     }
-    return cleanDetailHtml(doc, content);
+    return cleanDescriptionHtml(doc, content, ['data-src', 'data-original', 'data-lazy-src']);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     log.warn(controller.signal.aborted ? '详情请求超时，保留基础商品信息' : '详情获取异常', {
@@ -258,11 +232,17 @@ function convertOptions(skuProps: SkuProp[]): ProductOption[] {
   }));
 }
 
-function convertImages(
-  offerDetail: RawObject | undefined,
-  data: RawObject | undefined
-): ProductImage[] {
-  const srcs: string[] = [];
+function convertImages(offerDetail: RawObject | undefined, data: RawObject | undefined) {
+  const images: ProductImage[] = [];
+  const imageIds = new Map<string, string>();
+  function addImage(raw: string) {
+    const src = normalizeSrc(raw);
+    if (imageIds.has(src)) return;
+    const position = images.length + 1;
+    const id = String(position);
+    imageIds.set(src, id);
+    images.push({ source_image_id: id, position, src, type: 'image' });
+  }
 
   // 优先 imageList（主图 + SKU 图全集，主图在前；实测 = mainImageList 5 张 + 色卡图 7 张），
   // 回退 mainImageList（仅主图），再回退 gallery.offerImgList（字符串数组）
@@ -270,30 +250,21 @@ function convertImages(
   for (const list of lists) {
     for (const item of asArray(list)) {
       const src = toStringOrUndefined(asObject(item)?.fullPathImageURI);
-      if (src) srcs.push(normalizeSrc(src));
+      if (src) addImage(src);
     }
-    if (srcs.length > 0) break;
+    if (images.length > 0) break;
   }
-  if (srcs.length === 0) {
+  if (images.length === 0) {
     for (const item of asArray(getPath(data, 'gallery', 'fields', 'offerImgList'))) {
       const src = toStringOrUndefined(item);
-      if (src) srcs.push(normalizeSrc(src));
+      if (src) addImage(src);
     }
   }
 
-  // 去重保持顺序
-  const seen = new Set<string>();
-  return srcs
-    .filter((src) => (seen.has(src) ? false : (seen.add(src), true)))
-    .map((src, idx) => ({
-      source_image_id: String(idx + 1),
-      position: idx + 1,
-      src,
-      type: 'image' as const,
-    }));
+  return { images, imageIds };
 }
 
-function readPrice(raw: unknown): number | undefined {
+function readNonNegativeNumber(raw: unknown): number | undefined {
   if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return undefined;
   const price = toNumberOrUndefined(raw);
   return price !== undefined && price >= 0 ? price : undefined;
@@ -304,8 +275,8 @@ function firstWholesalePrice(tradeModel: RawObject | undefined): number | undefi
   let minimum = Infinity;
   for (const row of asArray(getPath(tradeModel, 'offerPriceModel', 'currentPrices'))) {
     const tier = asObject(row);
-    const amount = toNumberOrUndefined(tier?.beginAmount) ?? Infinity;
-    const value = readPrice(tier?.price);
+    const amount = readNonNegativeNumber(tier?.beginAmount) ?? Infinity;
+    const value = readNonNegativeNumber(tier?.price);
     if (value !== undefined && (price === undefined || amount < minimum)) {
       price = value;
       minimum = amount;
@@ -318,7 +289,7 @@ function convertVariants(
   skuModel: RawObject | undefined,
   options: ProductOption[],
   skuProps: SkuProp[],
-  images: ProductImage[],
+  imageIds: ReadonlyMap<string, string>,
   grams: number,
   weight: number | undefined,
   wholesalePrice: number | undefined
@@ -332,8 +303,8 @@ function convertVariants(
   if (firstProp) {
     for (const v of firstProp.values) {
       if (!v.imageUrl) continue;
-      const matched = images.find((img) => img.src === normalizeSrc(v.imageUrl ?? ''));
-      if (matched?.source_image_id) imageByValueName.set(v.name, matched.source_image_id);
+      const id = imageIds.get(normalizeSrc(v.imageUrl));
+      if (id) imageByValueName.set(v.name, id);
     }
   }
 
@@ -348,8 +319,8 @@ function convertVariants(
         value: values[optIdx] ?? '',
       }));
 
-      const rawPrice = readPrice(entry.price);
-      const sellPrice = readPrice(entry.discountPrice) ?? rawPrice ?? wholesalePrice;
+      const rawPrice = readNonNegativeNumber(entry.price);
+      const sellPrice = readNonNegativeNumber(entry.discountPrice) ?? rawPrice ?? wholesalePrice;
       if (sellPrice === undefined) throw new Error('1688 SKU 缺少有效报价');
       const price = formatPrice(sellPrice);
       const compareAt =
@@ -423,7 +394,7 @@ export async function extractAlibaba1688Product(
 
   const skuProps = readSkuProps(offerDetail);
   const options = convertOptions(skuProps);
-  const images = convertImages(offerDetail, data);
+  const { images, imageIds } = convertImages(offerDetail, data);
 
   const skuModel = asObject(getPath(data, 'Root', 'fields', 'dataJson', 'skuModel'));
   const tradeModel = asObject(model?.tradeModel);
@@ -432,14 +403,16 @@ export async function extractAlibaba1688Product(
     skuModel,
     options,
     skuProps,
-    images,
+    imageIds,
     grams,
     unitWeight,
     wholesalePrice
   );
   if (variants.length === 0) {
     const price =
-      wholesalePrice ?? readPrice(tradeModel?.minPrice) ?? readPrice(tradeModel?.maxPrice);
+      wholesalePrice ??
+      readNonNegativeNumber(tradeModel?.minPrice) ??
+      readNonNegativeNumber(tradeModel?.maxPrice);
     variants = [buildFallbackVariant(price, grams, unitWeight)];
   }
 

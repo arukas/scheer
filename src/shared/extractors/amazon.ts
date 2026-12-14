@@ -9,7 +9,13 @@
  * 纯 DOM 解析，不发起网络请求；移动端页面为有限兜底（尽力而为）。
  */
 
-import { toStringOrUndefined, parseJsonSafely, normalizeSrc, scanBalanced } from './helpers';
+import {
+  toStringOrUndefined,
+  parseJsonSafely,
+  normalizeSrc,
+  scanBalanced,
+  cleanDescriptionHtml,
+} from './helpers';
 import type { CreateProductPayload, ProductImage, ProductOption, ProductVariant } from '../schema';
 import { extractAmazonAsinFromUrl } from '../platform';
 import { createLogger } from '../logger';
@@ -281,28 +287,6 @@ function readProductType(doc: Document): string | undefined {
   return undefined;
 }
 
-/** 清洗描述 HTML：懒加载 data-src 并入 src，协议相对 URL 补 https: */
-function cleanHtml(doc: Document, html: string): string {
-  const container = doc.createElement('div');
-  container.innerHTML = html;
-
-  for (const img of Array.from(container.querySelectorAll('img'))) {
-    const dataSrc = img.getAttribute('data-src');
-    const src = img.getAttribute('src');
-    if (dataSrc && (!src || src.startsWith('data:'))) {
-      img.setAttribute('src', dataSrc);
-    }
-    img.removeAttribute('data-src');
-  }
-  for (const el of Array.from(container.querySelectorAll('[src], [href]'))) {
-    for (const attr of ['src', 'href'] as const) {
-      const value = el.getAttribute(attr);
-      if (value?.startsWith('//')) el.setAttribute(attr, `https:${value}`);
-    }
-  }
-  return container.innerHTML;
-}
-
 function readDescription(doc: Document): string | undefined {
   const parts: string[] = [];
   const bullets = doc.querySelector('#feature-bullets ul');
@@ -310,7 +294,7 @@ function readDescription(doc: Document): string | undefined {
   const desc = doc.querySelector('#productDescription');
   if (desc) parts.push(desc.innerHTML);
   if (parts.length === 0) return undefined;
-  return cleanHtml(doc, parts.join('\n'));
+  return cleanDescriptionHtml(doc, parts.join('\n'), ['data-src']);
 }
 
 const PRICE_SELECTORS = [

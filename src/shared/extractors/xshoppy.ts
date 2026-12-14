@@ -5,7 +5,15 @@
  * 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, parseJsonSafely, asObject, toNumberOrUndefined } from './helpers';
+import {
+  toStringOrUndefined,
+  parseJsonSafely,
+  asObject,
+  toNumberOrUndefined,
+  cleanDescriptionHtml,
+  imageIdLookup,
+  buildProduct,
+} from './helpers';
 import type {
   CreateProductPayload,
   Product,
@@ -54,30 +62,6 @@ async function fetchPopDetail(url: string, productId: string): Promise<RawObject
     throw new Error('XShopPy API 返回格式异常');
   }
   return data;
-}
-
-/** 详情 HTML 清洗：data-original 懒加载属性并入 src，协议相对 URL 补 https: */
-function cleanDescriptionHtml(doc: Document | undefined, html: string): string {
-  if (!doc) return html;
-
-  const container = doc.createElement('div');
-  container.innerHTML = html;
-
-  for (const img of Array.from(container.querySelectorAll('img'))) {
-    const lazy = img.getAttribute('data-original');
-    const src = img.getAttribute('src');
-    if (lazy && (!src || src.startsWith('data:'))) {
-      img.setAttribute('src', lazy);
-    }
-    img.removeAttribute('data-original');
-  }
-  for (const el of Array.from(container.querySelectorAll('[src], [href]'))) {
-    for (const attr of ['src', 'href'] as const) {
-      const value = el.getAttribute(attr);
-      if (value?.startsWith('//')) el.setAttribute(attr, `https:${value}`);
-    }
-  }
-  return container.innerHTML;
 }
 
 function convertOptions(attributes: unknown): ProductOption[] {
@@ -143,6 +127,7 @@ function convertVariants(
 ): ProductVariant[] {
   if (!Array.isArray(skuList)) return [];
 
+  const resolveImageId = imageIdLookup(images);
   return skuList.flatMap((entry, idx) => {
     const sku = asObject(entry);
     if (!sku) return [];
@@ -150,9 +135,7 @@ function convertVariants(
     const price = formatPrice(sku.price);
     const spec = asObject(parseJsonSafely(toStringOrUndefined(sku.spec) ?? '')) ?? {};
 
-    const imageId = toStringOrUndefined(asObject(sku.image)?.file_id ?? sku.image_id);
-    const sourceImageId =
-      imageId && images.some((img) => img.source_image_id === imageId) ? imageId : undefined;
+    const sourceImageId = resolveImageId(asObject(sku.image)?.file_id ?? sku.image_id);
 
     return [
       {
@@ -195,25 +178,19 @@ function convertProduct(data: RawObject, doc?: Document): Product {
     ];
   }
 
-  // 单 variant 且没有有效 option 时，强制 Default Title
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
-
   const bodyHtml = toStringOrUndefined(data.body_html);
 
-  return {
+  return buildProduct(productOptions, variants, images, {
     title: String(data.title ?? ''),
     handle: toStringOrUndefined(data.handler),
-    description_html: bodyHtml ? cleanDescriptionHtml(doc, bodyHtml) : undefined,
+    description_html:
+      bodyHtml && doc
+        ? cleanDescriptionHtml(doc, bodyHtml, ['data-original'])
+        : bodyHtml || undefined,
     vendor: undefined,
     product_type: undefined,
     tags: undefined,
-    options: productOptions,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export async function extractXshoppyProduct(

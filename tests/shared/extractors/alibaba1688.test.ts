@@ -361,8 +361,71 @@ describe('extractAlibaba1688Product', () => {
       {
         numRuns: 32,
         examples: [
+          [1, false],
           [55, false],
           [55, true],
+        ],
+      }
+    );
+  });
+
+  it('1688: a blank minimum order cannot override an explicit tier', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 999 }), async (amount) => {
+        const tiers = [
+          { beginAmount: amount, price: '0.01' },
+          { beginAmount: ' ', price: '0.00' },
+        ];
+        const script = buildContextScript()
+          .replace('"discountPrice": "19.90", "price": "19.90",', '')
+          .replace(/"currentPrices":\s*\[.*?\]/, '"currentPrices":' + JSON.stringify(tiers));
+        const result = await extractAlibaba1688Product(OFFER_URL, createDocWithContext(script));
+        expect(result.product.variants[0].price).toBe('0.01');
+      }),
+      { seed: 19015, numRuns: 16 }
+    );
+  });
+
+  it('1688: discount, list and minimum-order tier precedence survive malformed prices and shuffled rows', async () => {
+    const quote = fc.oneof(fc.nat(99999), fc.constantFrom(null, false, ' ', '-1', '1e999', 'bad'));
+    await fc.assert(
+      fc.asyncProperty(
+        quote,
+        quote,
+        fc.nat(99999),
+        fc.shuffledSubarray([0, 1, 2, 3], { minLength: 4 }),
+        async (discount, raw, tier, order) => {
+          const rows = [
+            { beginAmount: 1, price: 'bad' },
+            { beginAmount: 2, price: String(tier) },
+            { beginAmount: 12, price: tier + 1 },
+            null,
+          ];
+          const script = buildContextScript()
+            .replace(
+              '"discountPrice": "19.90", "price": "19.90"',
+              '"discountPrice":' + JSON.stringify(discount) + ',"price":' + JSON.stringify(raw)
+            )
+            .replace(
+              /"currentPrices":\s*\[.*?\]/,
+              '"currentPrices":' + JSON.stringify(order.map((i) => rows[i]))
+            );
+          const result = await extractAlibaba1688Product(OFFER_URL, createDocWithContext(script));
+          const expected =
+            typeof discount === 'number' ? discount : typeof raw === 'number' ? raw : tier;
+          expect(result.platform).toBe('alibaba1688');
+          expect(result.product.variants[0].price).toBe(expected.toFixed(2));
+          expect(result.product.variants[0].compare_at_price).toBe(
+            typeof raw === 'number' && raw > expected ? raw.toFixed(2) : undefined
+          );
+          expect(result.product.variants[1].price).toBe('19.90');
+        }
+      ),
+      {
+        numRuns: 60,
+        examples: [
+          [0, 5, 1, [3, 2, 1, 0]],
+          [null, 0, 5, [0, 1, 2, 3]],
         ],
       }
     );

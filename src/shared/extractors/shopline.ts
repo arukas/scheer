@@ -4,7 +4,13 @@
  * 请求 `/api/product/products.json?handle=<handle>`，失败时由调用方回退到 JSON-LD。
  */
 
-import { toStringOrUndefined, normalizeSrc, convertTags, buildVariantOptions } from './helpers';
+import {
+  toStringOrUndefined,
+  normalizeSrc,
+  convertTags,
+  buildVariantOptions,
+  buildProduct,
+} from './helpers';
 import type {
   CreateProductPayload,
   Product,
@@ -126,23 +132,14 @@ function convertProduct(raw: RawObject, url: string): Product {
   const productOptions = convertOptions((raw.options ?? []) as RawObject[]);
   const variants = convertVariants((raw.variants ?? []) as RawObject[], productOptions);
 
-  // 单 variant 且没有任何 option 值时，强制使用 Shopify 风格的 Default Title
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
-
-  return {
+  return buildProduct(productOptions, variants, images, {
     title: String(raw.title ?? ''),
     handle: toStringOrUndefined(raw.handle) ?? extractHandle(url).handle ?? undefined,
     description_html: toStringOrUndefined(raw.description),
     vendor: toStringOrUndefined(raw.brand),
     product_type: undefined,
     tags: convertTags(raw.tags),
-    options: productOptions,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export async function extractShoplineProduct(url: string): Promise<CreateProductPayload> {

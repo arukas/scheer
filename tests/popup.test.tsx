@@ -354,3 +354,38 @@ it('updates the displayed status and button when the platform is disabled and en
   });
   expect(create().disabled).toBe(false);
 });
+it('R12: only the latest activation can publish status across completion permutations', async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.shuffledSubarray([0, 1, 2, 3], { minLength: 4 }),
+      fc.uuid(),
+      async (order, run) => {
+        const pending = order.map(() => deferred<unknown>());
+        const snapshots: ReturnType<typeof page>[] = [];
+        const initial = count('REFRESH_TOKEN_STATUS');
+        for (const [i, gate] of pending.entries()) {
+          send.mockImplementationOnce(async ({ type }) => {
+            expect(type).toBe('GET_PAGE_STATUS');
+            return gate.promise;
+          });
+          tab = {
+            ...tab,
+            id: tab.id + 1,
+            url: 'https://shop.example.test/products/' + run + '/' + i,
+          };
+          snapshots.push(page(run + '-' + i));
+          await act(async () => activated({ tabId: tab.id, windowId: tab.windowId }));
+        }
+        let latest = false;
+        for (const i of order) {
+          await act(async () => pending[i].resolve(snapshots[i]));
+          latest ||= i === 3;
+          for (let j = 0; j < 3; j++) expect(container.textContent).not.toContain(run + '-' + j);
+          if (latest) expect(container.textContent).toContain(run + '-3');
+        }
+        expect(count('REFRESH_TOKEN_STATUS')).toBe(initial);
+      }
+    ),
+    { numRuns: 18 }
+  );
+});

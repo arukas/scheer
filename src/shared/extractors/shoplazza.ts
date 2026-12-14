@@ -8,25 +8,18 @@
 
 import {
   toStringOrUndefined,
-  normalizeSrc,
   convertTags,
-  toNumberOrUndefined,
-  gramsFromWeight,
+  convertProductImages,
+  convertWeightedVariants,
   buildVariantOptions,
   asObject,
+  buildProduct,
 } from './helpers';
-import type {
-  CreateProductPayload,
-  Product,
-  ProductImage,
-  ProductOption,
-  ProductVariant,
-} from '../schema';
+import type { CreateProductPayload, Product, ProductOption } from '../schema';
 import { isPlainObject } from '../config';
 import { extractHandle } from '../platform';
 import { fetchProductJson } from '../fetch';
 import { createLogger } from '../logger';
-import { formatPrice, formatCompareAtPrice } from '../price';
 
 const log = createLogger('shared/extractors/shoplazza');
 
@@ -91,90 +84,19 @@ function convertOptions(options: RawObject[]): ProductOption[] {
   }));
 }
 
-function convertImages(rawImages: unknown[]): ProductImage[] {
-  if (!Array.isArray(rawImages)) return [];
-
-  const result: ProductImage[] = [];
-  for (let idx = 0; idx < rawImages.length; idx++) {
-    const item = rawImages[idx];
-    if (!item || typeof item !== 'object') continue;
-    const img = item as RawObject;
-    const src = toStringOrUndefined(img.src ?? img.url ?? img.image);
-    if (!src) continue;
-
-    result.push({
-      source_image_id: img.id != null ? String(img.id) : String(idx + 1),
-      position: idx + 1,
-      src: normalizeSrc(src),
-      alt: toStringOrUndefined(img.alt),
-      type: img.type === 'video' ? ('video' as const) : ('image' as const),
-    });
-  }
-  return result;
-}
-
-function convertVariants(variants: RawObject[], productOptions: ProductOption[]): ProductVariant[] {
-  if (!Array.isArray(variants)) return [];
-
-  return variants.map((v, idx) => {
-    const price = formatPrice(v.price);
-    return {
-      source_variant_id: v.id != null ? String(v.id) : undefined,
-      position: idx + 1,
-      title: String(v.title ?? `Variant ${idx + 1}`),
-      price,
-      compare_at_price: formatCompareAtPrice(v.compare_at_price, price),
-      sku: toStringOrUndefined(v.sku),
-      barcode: toStringOrUndefined(v.barcode),
-      options: buildVariantOptions(v, productOptions),
-      grams: gramsFromWeight(v.weight, v.weight_unit),
-      weight: toNumberOrUndefined(v.weight) ?? null,
-      weight_unit: toStringOrUndefined(v.weight_unit),
-    };
-  });
-}
-
 function convertProduct(raw: RawObject, url: string): Product {
   const productOptions = convertOptions((raw.options ?? []) as RawObject[]);
-  const images = convertImages((raw.images ?? []) as unknown[]);
-  let variants = convertVariants((raw.variants ?? []) as RawObject[], productOptions);
+  const images = convertProductImages(raw.images);
+  const variants = convertWeightedVariants(raw, (v) => buildVariantOptions(v, productOptions));
 
-  // 无变体时兜底
-  if (variants.length === 0) {
-    const price = formatPrice(raw.price);
-    variants = [
-      {
-        position: 1,
-        title: 'Default Title',
-        price,
-        compare_at_price: formatCompareAtPrice(raw.compare_at_price, price),
-        sku: toStringOrUndefined(raw.sku),
-        barcode: toStringOrUndefined(raw.barcode),
-        options: [{ name: 'Title', value: 'Default Title' }],
-        grams: gramsFromWeight(raw.weight, raw.weight_unit),
-        weight: toNumberOrUndefined(raw.weight) ?? null,
-        weight_unit: toStringOrUndefined(raw.weight_unit),
-      },
-    ];
-  }
-
-  // 单 variant 且无有效 option 时强制 Default Title
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
-
-  return {
+  return buildProduct(productOptions, variants, images, {
     title: String(raw.title ?? raw.name ?? ''),
     handle: toStringOrUndefined(raw.handle) ?? extractHandle(url).handle ?? undefined,
     description_html: toStringOrUndefined(raw.description ?? raw.body_html),
     vendor: toStringOrUndefined(raw.vendor) || undefined,
     product_type: toStringOrUndefined(raw.product_type ?? raw.type),
     tags: convertTags(raw.tags),
-    options: productOptions,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export async function extractShoplazzaProduct(

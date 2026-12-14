@@ -15,6 +15,23 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/shared/extractors/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '(^\\./|/extractors/)(?!helpers(?:\\.ts)?$)|\\.json$',
+              message: '跨平台共用逻辑放在 helpers，平台规则留在各自抓取器。',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // sdk/ 是面向接入方的浏览器端纯 JS，不走 TS 编译
     files: ['sdk/**/*.js'],
     languageOptions: {

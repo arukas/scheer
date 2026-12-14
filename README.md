@@ -307,9 +307,9 @@ scheer/
 
 - [`docs/design.md`](docs/design.md)：产品目标、架构、数据模型、字段映射、MV3 约束、安全与分发。
 - [`docs/development.md`](docs/development.md)：环境搭建、本地运行、扩展加载、常见问题。
-- [`docs/testing.md`](docs/testing.md)：测试框架、fixture 约定、回归测试写法。
+- [`docs/testing.md`](docs/testing.md)：历史回归与性能复测。
 - [`docs/debugging.md`](docs/debugging.md)：Popup / Content Script / Service Worker 与页面数据调试技巧。
-- [`docs/contributing.md`](docs/contributing.md)：新增平台抓取器、字段映射 checklist、提交前自检。
+- [`docs/contributing.md`](docs/contributing.md)：平台、字段与回归检查入口。
 - [`docs/platform-matrix.md`](docs/platform-matrix.md)：平台支持状态速查。
 - [`docs/1688-comparison-report.md`](docs/1688-comparison-report.md)：1688 页面采集与开放平台 API 的历史对比记录。
 

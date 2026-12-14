@@ -470,3 +470,38 @@ it('rechecks a document that gains its first root after status is requested', ()
   doc.append(root);
   expect(read()).toBe('shopify');
 });
+
+it('R13/R14: cached fingerprints never freeze SPA eligibility or trigger unnecessary DOM reads', async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.tuple(fc.boolean(), fc.boolean()), { minLength: 2, maxLength: 12 }),
+      async (steps) => {
+        const doc = document.implementation.createHTMLDocument();
+        doc.head.innerHTML = '<script src="https://cdn.myshopage.com/app.js"></script>';
+        const read = vi.fn(createDocumentPlatformReader(doc));
+        for (const [enabled, known] of steps) {
+          read.mockClear();
+          const platforms = Object.fromEntries(
+            PLATFORM_KEYS.map((key) => [key, enabled])
+          ) as Record<(typeof PLATFORM_KEYS)[number], boolean>;
+          vi.mocked(getConfig).mockResolvedValueOnce({ ...DEFAULT_CONFIG, platforms });
+          expect(await getPageStatus('https://shop.example/about', read)).toMatchObject({
+            canExtract: false,
+            platform: null,
+          });
+          expect(read).not.toHaveBeenCalled();
+          const url = known
+            ? 'https://demo.myshopify.com/products/Item'
+            : 'https://shop.example/products/Item';
+          expect(await getPageStatus(url, read)).toMatchObject({
+            url,
+            platform: known ? 'shopify' : 'myshopage',
+            canExtract: enabled,
+          });
+          expect(read).toHaveBeenCalledTimes(known ? 0 : 1);
+        }
+      }
+    ),
+    { numRuns: 28 }
+  );
+});

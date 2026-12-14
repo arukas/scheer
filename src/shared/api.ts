@@ -202,13 +202,8 @@ async function checkRateLimitHeaders(
   }
 }
 
-/**
- * 向后端创建商品接口提交数据。
- */
-export async function submitCreateProduct(
-  payload: CreateProductPayload,
-  server: ServerConfig
-): Promise<CreateProductSuccessResponse> {
+function prepareRequest(server: ServerConfig, operation: 'create_product' | 'current_user') {
+  const create = operation === 'create_product';
   server = validateServerReady(server);
   const secrets = [server.secret, ...Object.values(server.headers ?? {})];
   const sensitiveHeaders = [
@@ -216,15 +211,85 @@ export async function submitCreateProduct(
     ...Object.keys(server.headers ?? {}),
   ];
   const log = createLogger('shared/api', secrets);
-  const url = resolveEndpoint(server.base, server.create_product_endpoint);
+  const url = resolveEndpoint(
+    server.base,
+    create ? server.create_product_endpoint : server.current_user_endpoint
+  );
   if (!url) {
-    throw new Error('创建商品接口地址未配置');
+    throw new Error(create ? '创建商品接口地址未配置' : '当前用户信息接口地址未配置');
   }
 
   const timeoutMs = server.timeout_ms ?? 30000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  return { operation, server, secrets, sensitiveHeaders, log, url, controller, timer };
+}
+
+async function sendRequest<T>(
+  request: ReturnType<typeof prepareRequest>,
+  requestOptions: RequestInit,
+  onSuccess: (data: unknown, status: number, preview: string) => Promise<T>
+): Promise<T> {
+  const { operation, log, url, secrets, timer } = request;
+  const create = operation === 'create_product';
+  const label = create ? '创建商品请求' : '后端连接测试';
+  try {
+    const res = await fetch(url, requestOptions);
+    await checkRateLimitHeaders(res.headers, operation, log);
+    const text = await res.text();
+    const preview = redactText(text, secrets).trim().slice(0, MAX_RESPONSE_PREVIEW);
+
+    if (!res.ok) {
+      let message = `${create ? '请求' : '连接'}失败：${res.status}`;
+      if (preview) {
+        try {
+          const errorData = JSON.parse(text) as { message?: string };
+          if (errorData.message) message = errorData.message;
+        } catch {
+          message += `（${preview}）`;
+        }
+      }
+      await log.error(`${label}失败`, {
+        status: res.status,
+        statusText: res.statusText,
+        message,
+        preview,
+      });
+      throw new Error(message);
+    }
+
+    if (!text.trim()) {
+      throw new Error('后端返回空响应体');
+    }
+
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`后端返回不是合法 JSON：${preview}`);
+    }
+    return await onSuccess(data, res.status, preview);
+  } catch (err) {
+    const error = redactText(err instanceof Error ? err.message : String(err), secrets);
+    await log.error(`${label}异常`, { error });
+    // eslint-disable-next-line preserve-caught-error -- 原始错误可能回显凭据，不能作为 cause 导出。
+    throw new Error(error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 向后端创建商品接口提交数据。
+ */
+export async function submitCreateProduct(
+  payload: CreateProductPayload,
+  server: ServerConfig
+): Promise<CreateProductSuccessResponse> {
+  const request = prepareRequest(server, 'create_product');
+  const { log, sensitiveHeaders, url, controller } = request;
+  server = request.server;
   const bodyString = JSON.stringify(payload);
   const requestOptions: RequestInit = {
     method: server.method ?? 'POST',
@@ -249,42 +314,8 @@ export async function submitCreateProduct(
     curl: buildCurl(url, requestOptions, bodySummary, sensitiveHeaders),
   });
 
-  try {
-    const res = await fetch(url, requestOptions);
-    await checkRateLimitHeaders(res.headers, 'create_product', log);
-    const text = await res.text();
-    const preview = redactText(text, secrets).trim().slice(0, MAX_RESPONSE_PREVIEW);
-
-    if (!res.ok) {
-      let message = `请求失败：${res.status}`;
-      if (preview) {
-        try {
-          const errorData = JSON.parse(text) as { message?: string };
-          if (errorData.message) message = errorData.message;
-        } catch {
-          message += `（${preview}）`;
-        }
-      }
-      await log.error('创建商品请求失败', {
-        status: res.status,
-        statusText: res.statusText,
-        message,
-        preview,
-      });
-      throw new Error(message);
-    }
-
-    if (!text.trim()) {
-      throw new Error('后端返回空响应体');
-    }
-
-    let data: Partial<CreateProductSuccessResponse>;
-    try {
-      data = JSON.parse(text) as Partial<CreateProductSuccessResponse>;
-    } catch {
-      throw new Error(`后端返回不是合法 JSON：${preview}`);
-    }
-
+  return sendRequest(request, requestOptions, async (value, status, preview) => {
+    const data = value as Partial<CreateProductSuccessResponse>;
     if (!data.product_id || !data.log_id) {
       await log.error('后端返回格式异常', {
         responsePreview: preview,
@@ -294,7 +325,7 @@ export async function submitCreateProduct(
     }
 
     await log.info('创建商品请求成功', {
-      status: res.status,
+      status,
       product_id: data.product_id,
       log_id: data.log_id,
     });
@@ -305,39 +336,18 @@ export async function submitCreateProduct(
       user: data.user ?? { id: '', name: '' },
       message: data.message,
     };
-  } catch (err) {
-    const error = redactText(err instanceof Error ? err.message : String(err), secrets);
-    await log.error('创建商品请求异常', { error });
-    // eslint-disable-next-line preserve-caught-error -- 原始错误可能回显凭据，不能作为 cause 导出。
-    throw new Error(error);
-  } finally {
-    clearTimeout(timer);
-  }
+  });
 }
 
 /**
  * 测试后端连接：请求 current_user_endpoint，验证鉴权与连通性。
  */
 export async function testBackendConnection(server: ServerConfig): Promise<unknown> {
-  server = validateServerReady(server);
-  const secrets = [server.secret, ...Object.values(server.headers ?? {})];
-  const sensitiveHeaders = [
-    server.secret_header?.trim() || 'Authorization',
-    ...Object.keys(server.headers ?? {}),
-  ];
-  const log = createLogger('shared/api', secrets);
-  const url = resolveEndpoint(server.base, server.current_user_endpoint);
-  if (!url) {
-    throw new Error('当前用户信息接口地址未配置');
-  }
-
-  const timeoutMs = server.timeout_ms ?? 30000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+  const request = prepareRequest(server, 'current_user');
+  const { log, sensitiveHeaders, url, controller } = request;
   const requestOptions: RequestInit = {
     method: 'GET',
-    headers: buildRequestHeaders(server, { Accept: 'application/json' }),
+    headers: buildRequestHeaders(request.server, { Accept: 'application/json' }),
     signal: controller.signal,
   };
 
@@ -348,48 +358,8 @@ export async function testBackendConnection(server: ServerConfig): Promise<unkno
     curl: buildCurl(url, requestOptions, undefined, sensitiveHeaders),
   });
 
-  try {
-    const res = await fetch(url, requestOptions);
-    await checkRateLimitHeaders(res.headers, 'current_user', log);
-    const text = await res.text();
-    const preview = redactText(text, secrets).trim().slice(0, MAX_RESPONSE_PREVIEW);
-
-    if (!res.ok) {
-      let message = `连接失败：${res.status}`;
-      if (preview) {
-        try {
-          const errorData = JSON.parse(text) as { message?: string };
-          if (errorData.message) message = errorData.message;
-        } catch {
-          message += `（${preview}）`;
-        }
-      }
-      await log.error('后端连接测试失败', {
-        status: res.status,
-        statusText: res.statusText,
-        message,
-        preview,
-      });
-      throw new Error(message);
-    }
-
-    if (!text.trim()) {
-      throw new Error('后端返回空响应体');
-    }
-
-    try {
-      const data = JSON.parse(text);
-      await log.info('后端连接测试成功', { status: res.status });
-      return data;
-    } catch {
-      throw new Error(`后端返回不是合法 JSON：${preview}`);
-    }
-  } catch (err) {
-    const error = redactText(err instanceof Error ? err.message : String(err), secrets);
-    await log.error('后端连接测试异常', { error });
-    // eslint-disable-next-line preserve-caught-error -- 原始错误可能回显凭据，不能作为 cause 导出。
-    throw new Error(error);
-  } finally {
-    clearTimeout(timer);
-  }
+  return sendRequest(request, requestOptions, async (data, status) => {
+    await log.info('后端连接测试成功', { status });
+    return data;
+  });
 }

@@ -300,4 +300,37 @@ describe('shared configuration validation', () => {
       )
     );
   });
+
+  it('R07/R13: wrapped UTF-8 Base64 patches preserve unrelated labels and ignore retired flags', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...PLATFORM_KEYS),
+        fc.string({ maxLength: 15 }),
+        fc.integer({ min: 1, max: 24 }),
+        fc.jsonValue(),
+        (key, suffix, width, legacy) => {
+          const label = '商店🌐' + suffix + '!';
+          const current = validateConfig({
+            ui: { platform_labels: { amazon: 'A', shopify: 'B' } },
+          });
+          const patch = {
+            ui: {
+              platform_labels: { [key]: ' ' + label + ' ', unknown: 'ignored' },
+              notify_success: legacy,
+              confirm_before_submit: legacy,
+            },
+            retry: legacy,
+          };
+          const encoded = encodeBase64Json(patch)
+            .match(new RegExp('.{1,' + width + '}', 'g'))!
+            .join(' \n');
+          const parsed = parseImportedConfigText(encoded);
+          expect(parsed).toEqual({ ui: { platform_labels: { [key]: label } } });
+          const next = mergeImportedConfig(current, parsed);
+          expect(next.ui.platform_labels).toEqual({ amazon: 'A', shopify: 'B', [key]: label });
+          expect(next.server).toEqual(current.server);
+        }
+      )
+    );
+  });
 });

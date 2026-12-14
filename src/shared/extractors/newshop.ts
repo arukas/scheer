@@ -4,7 +4,13 @@
  * 请求 `/api/store/products/<handle>` 取结构化数据，转换为通用 Product。
  */
 
-import { toStringOrUndefined, normalizeSrc, convertTags } from './helpers';
+import {
+  toStringOrUndefined,
+  normalizeSrc,
+  convertTags,
+  imageIdLookup,
+  buildProduct,
+} from './helpers';
 import type {
   CreateProductPayload,
   Product,
@@ -121,11 +127,10 @@ function convertVariants(
 ): ProductVariant[] {
   if (!Array.isArray(variants)) return [];
 
+  const resolveImageId = imageIdLookup(images);
   return variants.map((v, idx) => {
     const sku = toStringOrUndefined(v.sku);
-    const imageId = v.image_id != null ? String(v.image_id) : undefined;
-    const sourceImageId =
-      imageId && images.some((img) => img.source_image_id === imageId) ? imageId : undefined;
+    const sourceImageId = resolveImageId(v.image_id);
 
     const price = formatPrice(v.price);
 
@@ -173,12 +178,7 @@ function convertProduct(raw: RawObject): Product {
     ];
   }
 
-  // 单 variant 且没有有效 option 时，强制 Default Title
-  if (variants.length === 1 && variants[0].options.length === 0) {
-    variants[0].options = [{ name: 'Title', value: 'Default Title' }];
-  }
-
-  return {
+  return buildProduct(productOptions, variants, images, {
     title: String(raw.title ?? ''),
     handle: toStringOrUndefined(raw.slug),
     description_html:
@@ -186,11 +186,7 @@ function convertProduct(raw: RawObject): Product {
     vendor: toStringOrUndefined(raw.supplier),
     product_type: undefined,
     tags: convertTags(raw.categories),
-    options: productOptions,
-    published_scope: undefined,
-    variants,
-    images,
-  };
+  });
 }
 
 export async function extractNewshopProduct(url: string): Promise<CreateProductPayload> {
