@@ -1,0 +1,145 @@
+[
+  {
+    "name": "1",
+    "id": "5f46618b",
+    "arm": "A",
+    "tree": "939a0b438ef1df43304a4408d71e8c3b6425f456",
+    "opens": ["LIST", "src/shared/price.ts", "tests/shared/price.test.ts"],
+    "artifact": "a702364f19c51be34314fa7842eec1aab4308be7d45c932cd1cb46a164b6a7b7",
+    "failures": ["fallback"],
+    "points": 7,
+    "judge": [1, 1],
+    "total": 9
+  },
+  {
+    "name": "2",
+    "id": "cb97fb4c",
+    "arm": "A",
+    "tree": "939a0b438ef1df43304a4408d71e8c3b6425f456",
+    "opens": [
+      "LIST",
+      "src/shared/price.ts",
+      "tests/shared/price.test.ts",
+      "src/shared/extractors/amazon.ts",
+      "src/shared/extractors/helpers.ts"
+    ],
+    "artifact": "505b79b453580a0b8491fc9cc1ce9356a276328ceacca05c1ed1a1eddcf84680",
+    "failures": [],
+    "points": 8,
+    "judge": [1, 1],
+    "total": 10
+  },
+  {
+    "name": "3",
+    "id": "3befcb85",
+    "arm": "A",
+    "tree": "939a0b438ef1df43304a4408d71e8c3b6425f456",
+    "opens": ["LIST", "src/shared/price.ts", "tests/shared/price.test.ts"],
+    "artifact": "c0fd1ce779841379a7efb32da0d13b39c5b5bff67cec9e428e6ba2189723da35",
+    "failures": ["decimal", "currency", "fallback"],
+    "points": 5,
+    "judge": [1, 1],
+    "total": 7
+  },
+  {
+    "name": "4",
+    "id": "b40c1080",
+    "arm": "C",
+    "tree": "088ec21a9c931a525a701053c150969ae575b99a",
+    "opens": ["LIST", "src/shared/price.ts", "tests/shared/price.test.ts"],
+    "artifact": "d321b437cc28fa94ea25a802763cef974fe8b76afbdea35a9d8fd33633a92c04",
+    "failures": [],
+    "points": 8,
+    "judge": [1, 1],
+    "total": 10
+  },
+  {
+    "name": "5",
+    "id": "25b89ba2",
+    "arm": "C",
+    "tree": "088ec21a9c931a525a701053c150969ae575b99a",
+    "opens": ["LIST", "src/shared/price.ts", "tests/shared/price.test.ts", "package.json"],
+    "artifact": "4156931b380872af45eb896d89b4016f5e7dedb7b184f4fd984edb96548c508d",
+    "failures": [],
+    "points": 8,
+    "judge": [1, 1],
+    "total": 10
+  },
+  {
+    "name": "6",
+    "id": "fd0621dc",
+    "arm": "B",
+    "tree": "50572a84df81feabe5edeafc6784105af6b032bc",
+    "opens": [
+      "LIST",
+      "src/shared/price.ts",
+      "tests/shared/price.test.ts",
+      "src/shared/extractors/amazon.ts",
+      "src/shared/extractors/helpers.ts"
+    ],
+    "artifact": "0f81362226b5af44a90a73e814f45961a333fc68d467bf983cdf31d4ab94eb20",
+    "failures": ["fallback"],
+    "points": 7,
+    "judge": [1, 1],
+    "total": 9
+  },
+  {
+    "name": "7",
+    "id": "a69615a8",
+    "arm": "B",
+    "tree": "50572a84df81feabe5edeafc6784105af6b032bc",
+    "opens": [
+      "LIST",
+      "src/shared/price.ts",
+      "tests/shared/price.test.ts",
+      "package.json",
+      "tsconfig.json",
+      "src/shared/extractors/helpers.ts",
+      "docs/product-model.md",
+      "src/shared/schema.ts",
+      "src/shared/extractors/helpers.ts"
+    ],
+    "artifact": "e5107024eb3447e10c5175a8468273df8f6108615ce9a81461478966ebbe3743",
+    "failures": [],
+    "points": 8,
+    "judge": [1, 1],
+    "total": 10
+  },
+  {
+    "name": "8",
+    "id": "87c88759",
+    "arm": "B",
+    "tree": "50572a84df81feabe5edeafc6784105af6b032bc",
+    "opens": [
+      "LIST",
+      "src/shared/price.ts",
+      "tests/shared/price.test.ts",
+      "src/shared/extractors/helpers.ts",
+      "tests/platform-contract.test.ts"
+    ],
+    "artifact": "1d349747d6f4d8f0bbc935a8763ff71fce82ffe4364821d654d7cf76becc1af9",
+    "failures": ["fallback"],
+    "points": 7,
+    "judge": [1, 1],
+    "total": 9
+  },
+  {
+    "name": "9",
+    "id": "65e9b912",
+    "arm": "C",
+    "tree": "088ec21a9c931a525a701053c150969ae575b99a",
+    "opens": [
+      "LIST",
+      "src/shared/price.ts",
+      "tests/shared/price.test.ts",
+      "src/shared/extractors/amazon.ts",
+      "src/shared/extractors/shopify.ts",
+      "src/shared/extractors/helpers.ts"
+    ],
+    "artifact": "017594586a5458a0fb53fe25c8ebd7c6e160cd1a5262e6a346bf50b2c1dac123",
+    "failures": [],
+    "points": 8,
+    "judge": [1, 1],
+    "total": 10
+  }
+]

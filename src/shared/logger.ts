@@ -46,29 +46,22 @@ export function redactSensitive(
   payload: Record<string, unknown>,
   secrets: readonly string[] = []
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(payload)) {
-    if (SENSITIVE_KEY_RE.test(key)) {
-      out[key] = '<redacted>';
-    } else if (typeof value === 'string' && BEARER_RE.test(value)) {
-      out[key] = '<redacted>';
-    } else if (typeof value === 'string') {
-      out[key] = redactText(value, secrets);
-    } else if (Array.isArray(value)) {
-      out[key] = value.map((item) =>
-        typeof item === 'object' && item !== null
-          ? redactSensitive(item as Record<string, unknown>, secrets)
-          : typeof item === 'string'
-            ? redactText(item, secrets)
-            : item
-      );
-    } else if (typeof value === 'object' && value !== null) {
-      out[key] = redactSensitive(value as Record<string, unknown>, secrets);
-    } else {
-      out[key] = value;
+  function sanitize(value: unknown): unknown {
+    if (typeof value === 'string') {
+      return BEARER_RE.test(value) ? '<redacted>' : redactText(value, secrets);
     }
+    if (Array.isArray(value)) return value.map(sanitize);
+    if (value && typeof value === 'object') {
+      return redactSensitive(value as Record<string, unknown>, secrets);
+    }
+    return value;
   }
-  return out;
+  return Object.fromEntries(
+    Object.entries(payload).map(([key, value]) => [
+      key,
+      SENSITIVE_KEY_RE.test(key) ? '<redacted>' : sanitize(value),
+    ])
+  );
 }
 
 export function truncateBody(payload: Record<string, unknown>): Record<string, unknown> {

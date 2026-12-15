@@ -1,5 +1,5 @@
 /**
- * Amazon 商品抓取器（规则见 docs/amazon-extractor.md）
+ * Amazon 商品抓取器
  *
  * 1. 基础字段：固定 ID 的 DOM 节点（#productTitle / #corePrice_feature_div / #bylineInfo 等）。
  * 2. 变体矩阵：内联 script `P.register('twister-js-init-dpx-data', ...)` 中的 dataToReturn 对象。
@@ -51,7 +51,7 @@ function collapseWs(text: string): string {
 }
 
 // ============================================================================
-// 价格解析（parseAmazonPrice，见 docs/amazon-extractor.md §5.10）
+// 价格解析（parseAmazonPrice）
 // ============================================================================
 
 /**
@@ -85,7 +85,7 @@ export function parseAmazonPrice(raw: string | null | undefined): number | null 
 }
 
 // ============================================================================
-// twister 变体矩阵（docs/amazon-extractor.md §4）
+// twister 变体矩阵
 // ============================================================================
 
 /** 在 script 文本中按 `"key"` 定位并提取值（对象/数组平衡扫描，字符串字面量直取） */
@@ -200,7 +200,7 @@ function readAsinFromInput(doc: Document): string | undefined {
   return value && AMAZON_ASIN_RE.test(value) ? value : undefined;
 }
 
-/** 标题变体后缀清理（保守方案，docs/amazon-extractor.md §5.2） */
+/** 标题变体后缀清理（保守方案） */
 function removeVariantSegments(title: string, values: string[], twister: TwisterData): string {
   const norm = (s: string) => collapseWs(s).toLowerCase();
   const segments = title.split(' - ');
@@ -342,7 +342,7 @@ function findCompareAtPrice(doc: Document): number | null {
 }
 
 // ============================================================================
-// 商品信息表（docs/amazon-extractor.md §5.11）
+// 商品信息表
 // 两种布局：prodDetails 表格 <tr><th>label</th><td>value</td></tr>，
 // 与 detailBullets 列表 <li><span class="a-list-item">Label ‏ : ‎ value</span></li>。
 // ============================================================================
@@ -446,7 +446,7 @@ function parseBarcode(text: string | undefined): string | undefined {
 }
 
 // ============================================================================
-// 图集与变体图片关联（docs/amazon-extractor.md §5.9）
+// 图集与变体图片关联
 // ============================================================================
 
 function readColorImageEntries(doc: Document): RawObject[] {

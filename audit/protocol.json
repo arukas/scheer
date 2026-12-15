@@ -1,0 +1,15 @@
+{
+  "base": "d1639bf302a5559fc862441b3034ff6bf2a4ae04",
+  "conditions": {
+    "A": "all 16 original Markdown files",
+    "B": ["docs/product-model.md", "docs/amazon-extractor.md", "docs/platform-matrix.md"],
+    "C": []
+  },
+  "scope": "No root agent file or skills exist. Measure optional discovery. Keep consumer installation, SDK and website instructions outside agent pruning. No documents preloaded by the experiment.",
+  "task": "Fix the shared price formatters for international storefronts. Handle decimal commas, grouped US and European prices and currency text, preserve existing API, invalid fallback and compare-at floor. Only change src/shared/price.ts. No new dependencies.",
+  "runs": 3,
+  "worker": "magpie:opencode-go/glm-5.3-flash",
+  "judge": "magpie:kimi/kimi-for-coding",
+  "grading": "One point per entire probe group passing on emitted JS (8). Blind judge awards one point each for preserving API and scope, and maintainable bounded parsing without fixture special cases (2). Build failure scores zero. Strip metadata, notes and comments. Randomize IDs. Reject contamination or infrastructure failures and rerun fresh.",
+  "decision": "Start at C. Promote B only if median total >= C + 2. Promote A only if median total >= current winner + 2. Drop all agent text outside winner. Add regression checks for any failure repeated at least twice. No claim of significance or per-file attribution."
+}

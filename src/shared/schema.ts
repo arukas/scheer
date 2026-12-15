@@ -1,18 +1,8 @@
-/**
- * Scheer 共享类型定义
- *
- * 本文件按 docs/design.md §6 与 docs/debug-logging-design.md 定义：
- * - 商品 / 变体 / 图片结构（用于创建商品请求）
- * - 用户配置（Config）
- * - 本地历史（HistoryItem）
- * - Debug 日志相关类型
- */
-
 // ============================================================================
 // 基础辅助类型
 // ============================================================================
 
-/** 支持的平台内部 key（与 docs/design.md §7.3 对齐） */
+/** 支持的平台内部 key */
 export const PLATFORM_KEYS = [
   'shopify',
   'newshop',
@@ -100,7 +90,7 @@ export interface Product {
   images: ProductImage[];
 }
 
-/** 创建商品请求体（docs/design.md §6.1） */
+/** 创建商品请求体 */
 export interface CreateProductPayload {
   platform: PlatformCode;
   source_url: string;

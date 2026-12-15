@@ -20,6 +20,11 @@ vi.mock('@/shared/storage', () => ({
 }));
 
 describe('logger helpers', () => {
+  it('redacts bearer strings at every array depth and preserves nested arrays', () => {
+    expect(sanitizePayload(['Bearer example', ['BEARER example', 'ok']])).toEqual({
+      value: ['<redacted>', ['<redacted>', 'ok']],
+    });
+  });
   it('redacts known credentials from messages, nested strings and string arrays', () => {
     const entry = buildLogEntry(
       'test',

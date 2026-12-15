@@ -1,14 +1,3 @@
-/**
- * TikTok Shop 商品抓取器
- *
- * 1. 从 <script id="__MODERN_ROUTER_DATA__"> 读取 JSON。
- * 2. 在 loaderData 中找到 page_config.components_map 节点，再取
- *    component_name === "product_info" 的 component_data.product_info.product_model。
- * 3. 转换为通用 Product。
- *
- * 参考：docs/design.md §2.4 / §7.2
- */
-
 import { toStringOrUndefined, parseJsonSafely, toNumberOrUndefined, buildProduct } from './helpers';
 import type {
   CreateProductPayload,

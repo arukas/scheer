@@ -2,6 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { formatPrice, formatCompareAtPrice } from '@/shared/price';
 
 describe('formatPrice', () => {
+  it.each(['1,2,3', '1,2,3.45', '1.2.3,45'])('rejects irregular grouping in %s', (text) => {
+    expect(formatPrice(text)).toBe('0.00');
+    expect(formatCompareAtPrice(text, '9,90')).toBe('9.90');
+  });
+
+  it('preserves dot-only decimal precision before rounding', () => {
+    expect(formatPrice('1.234')).toBe('1.23');
+  });
+
   it('formats number to two decimal places', () => {
     expect(formatPrice(19.9)).toBe('19.90');
     expect(formatPrice(20)).toBe('20.00');

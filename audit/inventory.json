@@ -1,0 +1,211 @@
+{
+  "hash": "e3cb76c4b76367841b080e81656ceabdf301d364cc1f9c5eb3ec85f3b4200efb",
+  "median": {
+    "A": 9,
+    "B": 9,
+    "C": 10
+  },
+  "winner": "C",
+  "totals": {
+    "bytes": 271687,
+    "lines": 4599,
+    "R": 1135,
+    "E": 2299,
+    "J": 757,
+    "flagged": 806,
+    "opens": 1,
+    "remainingBytes": 19075
+  },
+  "files": [
+    {
+      "path": "Chrome_Extension_Import_Integration_Guide.md",
+      "bytes": 34668,
+      "lines": 901,
+      "R": 60,
+      "E": 177,
+      "J": 60,
+      "flagged": 1,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "DESIGN.md",
+      "bytes": 32611,
+      "lines": 523,
+      "R": 0,
+      "E": 631,
+      "J": 71,
+      "flagged": 628,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "README.md",
+      "bytes": 14217,
+      "lines": 348,
+      "R": 90,
+      "E": 82,
+      "J": 24,
+      "flagged": 5,
+      "opens": 0,
+      "remainingBytes": 5177
+    },
+    {
+      "path": "docs/1688-comparison-report.md",
+      "bytes": 10681,
+      "lines": 101,
+      "R": 17,
+      "E": 35,
+      "J": 47,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/amazon-extractor.md",
+      "bytes": 29932,
+      "lines": 387,
+      "R": 36,
+      "E": 226,
+      "J": 37,
+      "flagged": 9,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/contributing.md",
+      "bytes": 179,
+      "lines": 3,
+      "R": 1,
+      "E": 0,
+      "J": 3,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/debug-logging-design.md",
+      "bytes": 11225,
+      "lines": 281,
+      "R": 48,
+      "E": 66,
+      "J": 27,
+      "flagged": 4,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/debugging.md",
+      "bytes": 9901,
+      "lines": 197,
+      "R": 22,
+      "E": 39,
+      "J": 41,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/design.md",
+      "bytes": 56776,
+      "lines": 768,
+      "R": 587,
+      "E": 281,
+      "J": 208,
+      "flagged": 140,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/development.md",
+      "bytes": 13726,
+      "lines": 307,
+      "R": 54,
+      "E": 63,
+      "J": 46,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/platform-matrix.md",
+      "bytes": 11557,
+      "lines": 182,
+      "R": 59,
+      "E": 122,
+      "J": 31,
+      "flagged": 14,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/product-model.md",
+      "bytes": 7053,
+      "lines": 223,
+      "R": 64,
+      "E": 96,
+      "J": 1,
+      "flagged": 3,
+      "opens": 1,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/testing.md",
+      "bytes": 5782,
+      "lines": 54,
+      "R": 25,
+      "E": 74,
+      "J": 21,
+      "flagged": 2,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "docs/vibe-repair-plan.md",
+      "bytes": 19481,
+      "lines": 127,
+      "R": 51,
+      "E": 295,
+      "J": 115,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 0
+    },
+    {
+      "path": "sdk/README.md",
+      "bytes": 13476,
+      "lines": 183,
+      "R": 18,
+      "E": 107,
+      "J": 23,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 13476
+    },
+    {
+      "path": "website/README.md",
+      "bytes": 422,
+      "lines": 14,
+      "R": 3,
+      "E": 5,
+      "J": 2,
+      "flagged": 0,
+      "opens": 0,
+      "remainingBytes": 422
+    }
+  ],
+  "claims": [
+    "first line",
+    "last line",
+    "R code / E enforceable / J judgment or historical",
+    "claim",
+    "evidence or proposed check at base; flagged counts explicit GAP prefixes"
+  ],
+  "excludedPilots": ["d12bfc05", "dd920505", "af7ee301"],
+  "limits": [
+    "Pilot workers used external grep. Fresh replacements used logged snapshot reads. Worker call summaries matched hashed reads. No OS sandbox or independent system-prompt trace.",
+    "Only B7 requested product-model.md, partially visible. No automatic repo instructions. One task measures discovery, not causal value of individual files.",
+    "Initial judge response omitted one numeric column. Fresh blind regrade supplied both. Judge columns are API and maintainability.",
+    "Historical specs and external visual references have unresolved gaps. No live storefront, deployment or Chrome acceptance run."
+  ]
+}
